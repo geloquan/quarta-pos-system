@@ -1,4 +1,4 @@
-import { clock, draw, frameLoop, init, surface } from 'vgpu';
+import {clock, draw, frameLoop, init, surface} from 'vgpu';
 
 import shader from './terrain.wgsl';
 
@@ -10,15 +10,15 @@ export async function renderTerrain(canvas: HTMLCanvasElement): Promise<() => vo
     const gpu = await init();
 
     try {
-        const output = surface(gpu, canvas, { dpr: [1, 2], clearColor: [0, 0, 0, 0] });
+        const output = surface(gpu, canvas, {dpr: [1, 2], clearColor: [0, 0, 0, 0]});
 
         const terrain = draw(gpu, {
             shader,
             vertices: 6,
             instances: COLUMNS * ROWS,
             blend: {
-                color: { src: 'one', dst: 'one-minus-src-alpha' },
-                alpha: { src: 'one', dst: 'one-minus-src-alpha' },
+                color: {src: 'one', dst: 'one-minus-src-alpha'},
+                alpha: {src: 'one', dst: 'one-minus-src-alpha'},
             },
         });
 
