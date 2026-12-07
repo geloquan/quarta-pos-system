@@ -965,6 +965,10 @@ function CheckoutModal({
         </section>
 
         <section aria-label="Summary" className="rounded-2xl bg-[#e8f0e6] p-5">
+          <div className="mb-3 flex items-center justify-between gap-3 border-b border-[#cfddce] pb-3 text-sm">
+            <span className="font-medium text-[#58705c]">Customer</span>
+            <span className="truncate font-bold text-[#173b32]">{customer ? customer.name : "Walk-in"}</span>
+          </div>
           <div className="flex items-center justify-between text-sm font-medium text-[#58705c]">
             <span>Subtotal</span>
             <span className="tabular-nums">{formatPrice(subtotal)}</span>
@@ -2018,9 +2022,34 @@ export default function PointOfSale() {
           >
             <div className="flex items-center justify-between border-b border-[#edf0ed] pb-4">
               <div className="min-w-0">
-                <h2 className="text-lg font-bold tracking-tight text-[#24352b]">Current sale</h2>
-                <p className="mt-1 truncate text-xs font-medium text-[#89958c]">
-                  {customer ? `Customer: ${customer.name}` : "Walk-in customer"}
+                <h2 className="flex items-center">
+                  <svg
+                    aria-hidden="true"
+                    className="size-12 text-[#173b32]"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    viewBox="0 0 24 24"
+                  >
+                    <path d="M3 9h18l-1.6 9.1a2 2 0 0 1-2 1.7H6.6a2 2 0 0 1-2-1.7L3 9Z" />
+                    <path d="M8 9l3-5M16 9l-3-5" />
+                    <path d="M10 13v3M14 13v3" />
+                  </svg>
+                  <span className="sr-only">Current sale</span>
+                </h2>
+                <p className="mt-1.5 flex min-w-0 items-center gap-2">
+                  {customer ? (
+                    <>
+                      <Pill className="bg-[#173b32] text-white">Customer</Pill>
+                      <span className="truncate text-base font-bold text-[#173b32]" title={customer.name}>
+                        {customer.name}
+                      </span>
+                    </>
+                  ) : (
+                    <Pill className="border border-dashed border-[#c9cfca] text-[#8a968e]">Walk-in</Pill>
+                  )}
                 </p>
               </div>
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#edf3e9] text-sm font-bold text-[#55724d]">
