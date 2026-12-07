@@ -114,6 +114,45 @@ const SALES_KEY = "pos.sales";
 
 const focusRing = "focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-[#8bab69]";
 
+const kindPillStyles: Record<ItemKind, string> = {
+  product: "bg-[#e3eefb] text-[#1d4a7a]",
+  service: "bg-[#e1f3dc] text-[#2a5a27]",
+  package: "bg-[#f1e6fa] text-[#5a2a7c]",
+};
+
+function Pill({ children, className = "", title }: { children: ReactNode; className?: string; title?: string }) {
+  return (
+    <span
+      title={title}
+      className={`inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full px-2 text-[11px] font-bold leading-none ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+function KindPill({ kind }: { kind: ItemKind }) {
+  return <Pill className={`capitalize ${kindPillStyles[kind]}`}>{kind}</Pill>;
+}
+
+function IdPill({ id }: { id: number | string }) {
+  return (
+    <Pill className="bg-[#edf0ed] tabular-nums text-[#526258]" title={`Item ID ${id}`}>
+      ID {id}
+    </Pill>
+  );
+}
+
+function StaffPill({ staff }: { staff?: string }) {
+  return staff ? (
+    <span className="inline-flex h-5 min-w-0 items-center rounded-full bg-[#fff1cc] px-2 text-[11px] font-bold leading-none text-[#6b4a00]">
+      <span className="truncate">{staff}</span>
+    </span>
+  ) : (
+    <Pill className="border border-dashed border-[#c9cfca] text-[#8a968e]">Unassigned</Pill>
+  );
+}
+
 function priceOf(item: CatalogItem) {
   const price = typeof item.price === "number" ? item.price : Number(item.price);
   return Number.isFinite(price) ? price : 0;
@@ -443,6 +482,9 @@ function Modal({
   );
 }
 
+const directionKeys = { discount: "Alt+D", surcharge: "Alt+S" };
+const unitKeys = { amount: "Alt+A", percent: "Alt+P" };
+
 const fieldClass =
   "h-14 w-full rounded-xl border-2 border-[#dce4dd] bg-[#f7f9f7] px-4 text-base font-medium outline-none transition placeholder:font-normal placeholder:text-[#97a198] focus:border-[#3f8062] focus:bg-white focus:ring-4 focus:ring-[#3f8062]/10";
 const secondaryButton = `inline-flex min-h-14 items-center justify-center rounded-xl border-2 border-[#dce4dd] bg-white px-6 text-base font-bold text-[#40564a] transition hover:bg-[#f0f5ef] ${focusRing}`;
@@ -732,6 +774,8 @@ function CheckoutModal({
   const [method, setMethod] = useState<PaymentMethod>("Cash");
   const [tendered, setTendered] = useState("");
   const cashRef = useRef<HTMLInputElement>(null);
+  const adjustValueRef = useRef<HTMLInputElement>(null);
+  const adjustReasonRef = useRef<HTMLInputElement>(null);
 
   const numericValue = Number(value);
   const rawAdjustment = mode === "percent" ? (subtotal * numericValue) / 100 : numericValue;
@@ -775,6 +819,12 @@ function CheckoutModal({
   useHotkeys([
     { keys: "F8", onTrigger: confirm },
     { keys: "F4", target: cashRef },
+    ...(adjustable
+      ? [
+          { keys: "F5", target: adjustValueRef },
+          { keys: "F6", target: adjustReasonRef },
+        ]
+      : []),
     ...(method === "Cash"
       ? quickCash.map((amount, index) => ({
         keys: `Shift+${index + 1}`,
@@ -821,32 +871,52 @@ function CheckoutModal({
               options={["discount", "surcharge"] as const}
               value={direction}
               onChange={setDirection}
+              hotkeys={directionKeys}
             />
             <Segmented
               label="Adjustment unit"
               options={["amount", "percent"] as const}
               value={mode}
               onChange={setMode}
+              hotkeys={unitKeys}
             />
-            <input
-              autoFocus
-              aria-label={mode === "percent" ? "Adjustment percent" : "Adjustment amount"}
-              className={`${fieldClass} tabular-nums`}
-              inputMode="decimal"
-              min="0"
-              onChange={(event) => setValue(event.target.value)}
-              placeholder={mode === "percent" ? "Percent, e.g. 10" : "Amount in PHP, e.g. 150"}
-              type="number"
-              value={value}
-            />
-            <input
-              aria-label="Reason for adjustment"
-              className={fieldClass}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder="Reason (e.g. loyalty discount)"
-              value={reason}
-            />
-            {adjustmentError && value !== "" && <p className="text-sm font-medium text-amber-700">{adjustmentError}</p>}
+            <span className="relative block">
+              <input
+                ref={adjustValueRef}
+                autoFocus
+                aria-describedby={adjustmentError && value !== "" ? "adjustment-error" : undefined}
+                aria-invalid={Boolean(adjustmentError) && value !== ""}
+                aria-keyshortcuts={ariaKeyShortcuts("F5")}
+                aria-label={mode === "percent" ? "Adjustment percent" : "Adjustment amount"}
+                className={`${fieldClass} pr-16 tabular-nums`}
+                inputMode="decimal"
+                min="0"
+                onChange={(event) => setValue(event.target.value)}
+                placeholder={mode === "percent" ? "Percent, e.g. 10" : "Amount in PHP, e.g. 150"}
+                type="number"
+                value={value}
+              />
+              <KeyTag className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2" value="F3" />
+            </span>
+            <span className="relative block">
+              <input
+                ref={adjustReasonRef}
+                aria-describedby={adjustmentError && value !== "" ? "adjustment-error" : undefined}
+                aria-invalid={Boolean(adjustmentError) && value !== "" && !reason.trim()}
+                aria-keyshortcuts={ariaKeyShortcuts("F6")}
+                aria-label="Reason for adjustment"
+                className={`${fieldClass} pr-16`}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder="Reason (e.g. loyalty discount)"
+                value={reason}
+              />
+              <KeyTag className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2" value="F6" />
+            </span>
+            {adjustmentError && value !== "" && (
+              <p className="text-sm font-medium text-amber-700" id="adjustment-error" role="alert">
+                {adjustmentError}
+              </p>
+            )}
           </section>
         )}
 
@@ -1181,7 +1251,10 @@ function AddItemModal({
     >
       <form id="add-item-form" onSubmit={submit}>
         <div className="rounded-xl border border-[#dce4dd] bg-[#f7f9f7] p-4">
-          <p className="text-xs font-bold uppercase tracking-wide text-[#728078]">{item.kind}</p>
+          <div className="flex items-center gap-1.5">
+            <KindPill kind={item.kind} />
+            <IdPill id={item.id} />
+          </div>
           <p className="mt-1 text-base font-semibold text-[#29382f]">{item.name}</p>
           <p className="mt-2 text-sm font-bold tabular-nums text-[#315b45]">{formatPrice(priceOf(item))}</p>
         </div>
@@ -1872,8 +1945,9 @@ export default function PointOfSale() {
                             <span className="block truncate text-sm font-semibold leading-5 text-[#29382f] sm:text-base">
                               {item.name}
                             </span>
-                            <span className="mt-0 block text-[11px] font-semibold uppercase leading-4 tracking-wide text-[#849188]">
-                              {item.kind}
+                            <span className="mt-0.5 flex items-center gap-1.5">
+                              <KindPill kind={item.kind} />
+                              <IdPill id={item.id} />
                             </span>
                           </span>
                           <span className="shrink-0 text-sm font-bold tabular-nums text-[#315b45] sm:text-base">
@@ -1968,9 +2042,11 @@ export default function PointOfSale() {
                         {digit && <ChordTag digit={digit} />}
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-semibold leading-5 text-[#29382f]">{line.name}</p>
-                          <p className="truncate text-xs capitalize leading-4 text-[#8a968e]">
-                            {line.kind} · {line.staff ?? "Unassigned"}
-                          </p>
+                          <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                            <KindPill kind={line.kind} />
+                            <IdPill id={line.id} />
+                            <StaffPill staff={line.staff} />
+                          </div>
                         </div>
                         <p className="shrink-0 text-sm font-bold tabular-nums text-[#35483d]">
                           {formatPrice(priceOf(line))}
