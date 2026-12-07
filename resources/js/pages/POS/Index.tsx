@@ -241,58 +241,62 @@ function buildDailyReport(sales: SaleRecord[], day: Date) {
       const items = sale.lines
         .map(
           (line) =>
-            `${line.quantity}× ${escapeHtml(line.name)}${line.staff ? ` · ${escapeHtml(line.staff)}` : ""}`,
+            `<li><span>${line.quantity}× ${escapeHtml(line.name)}${line.staff ? `<span class="note"> · ${escapeHtml(line.staff)}</span>` : ""}</span><span class="num">${formatPrice(line.quantity * line.price)}</span></li>`,
         )
-        .join(", ");
+        .join("");
       const adjustment = sale.adjustment
-        ? `<div class="note">${sale.adjustment.direction === "discount" ? "Discount" : "Surcharge"} ${formatPrice(
+        ? `<p class="note">${sale.adjustment.direction === "discount" ? "Discount" : "Surcharge"} ${formatPrice(
           sale.adjustment.amount,
-        )} — ${escapeHtml(sale.adjustment.reason)}</div>`
+        )} — ${escapeHtml(sale.adjustment.reason)}</p>`
         : "";
-      return `<tr>
-        <td>${timeFormat.format(new Date(sale.at))}</td>
-        <td>${sale.customer ? escapeHtml(sale.customer) : "Walk-in"}<div class="note">${items}</div>${adjustment}</td>
-        <td>${sale.method}</td>
-        <td class="num">${formatPrice(sale.total)}</td>
-      </tr>`;
+      return `<article class="sale">
+        <div class="sale-heading"><span>${timeFormat.format(new Date(sale.at))}</span><strong class="num">${formatPrice(sale.total)}</strong></div>
+        <p class="customer">${sale.customer ? escapeHtml(sale.customer) : "Walk-in"} · ${sale.method}</p>
+        <ul>${items}</ul>
+        ${adjustment}
+      </article>`;
     })
     .join("");
 
   const methodRows = byMethod
     .map(
       (row) =>
-        `<tr><td>${row.method}</td><td class="num">${row.count} ${row.count === 1 ? "sale" : "sales"}</td><td class="num">${formatPrice(
+        `<li><span>${row.method} (${row.count} ${row.count === 1 ? "sale" : "sales"})</span><strong class="num">${formatPrice(
           row.total,
-        )}</td></tr>`,
+        )}</strong></li>`,
     )
     .join("");
 
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Sales for ${escapeHtml(dateText)}</title>
 <style>
-  @page { margin: 12mm; }
-  body { font: 12px/1.45 Arial, Helvetica, sans-serif; color: #111; }
-  h1 { font-size: 18px; margin: 0; }
-  p { margin: 2px 0 14px; color: #444; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
-  th, td { padding: 6px 8px; border-bottom: 1px solid #ccc; text-align: left; vertical-align: top; }
-  th { border-bottom: 2px solid #111; font-size: 11px; }
+  @page { size: 58mm auto; margin: 2mm; }
+  * { box-sizing: border-box; }
+  body { width: 54mm; margin: 0 auto; color: #000; font: 3.2mm/1.35 Arial, Helvetica, sans-serif; }
+  h1 { font-size: 4.2mm; line-height: 1.2; margin: 0; }
+  p { margin: 1mm 0 2mm; color: #000; }
+  .printed { margin-bottom: 3mm; }
+  .sale { border-bottom: 0.3mm dashed #000; padding: 2mm 0; break-inside: avoid; }
+  .sale-heading, li { display: flex; justify-content: space-between; gap: 1.5mm; }
+  .sale-heading { align-items: baseline; }
+  .sale-heading strong { font-size: 3.6mm; }
+  .customer { font-weight: bold; }
+  ul { list-style: none; margin: 1mm 0; padding: 0; }
+  li { align-items: baseline; padding: 0.5mm 0; }
+  li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .note { color: #555; font-size: 11px; margin-top: 2px; }
-  .total td { border-top: 2px solid #111; border-bottom: 0; font-weight: bold; font-size: 14px; }
-  h2 { font-size: 13px; margin: 0 0 6px; }
+  .note { color: #000; font-size: 2.8mm; font-style: italic; }
+  .total { display: flex; justify-content: space-between; border-top: 0.5mm solid #000; margin-top: 2mm; padding-top: 2mm; font-size: 3.8mm; font-weight: bold; }
+  h2 { font-size: 3.5mm; margin: 4mm 0 1mm; }
 </style></head><body>
   <h1>Quarta point of sale · Today’s sales</h1>
-  <p>${escapeHtml(dateText)} · Printed ${timeFormat.format(new Date())}</p>
-  <table>
-    <thead><tr><th>Time</th><th>Customer and items</th><th>Payment</th><th class="num">Total</th></tr></thead>
-    <tbody>${rows}</tbody>
-    <tfoot><tr class="total"><td colspan="3">${sales.length} ${sales.length === 1 ? "sale" : "sales"}</td><td class="num">${formatPrice(
+  <p class="printed">${escapeHtml(dateText)}<br>Printed ${timeFormat.format(new Date())}</p>
+  <section>${rows}</section>
+  <div class="total"><span>${sales.length} ${sales.length === 1 ? "sale" : "sales"}</span><span class="num">${formatPrice(
     grandTotal,
-  )}</td></tr></tfoot>
-  </table>
+  )}</span></div>
   <h2>By payment method</h2>
-  <table><tbody>${methodRows}</tbody></table>
+  <ul>${methodRows}</ul>
 </body></html>`;
 }
 
