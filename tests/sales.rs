@@ -1,4 +1,2 @@
-#[path = "sales/checkout.rs"]
-mod checkout;
-#[path = "sales/transactions.rs"]
-mod transactions;
+#[path = "sales/order.rs"]
+mod order;

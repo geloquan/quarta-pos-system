@@ -1,21 +1,42 @@
 use laravel::cookie::EncryptCookies;
-use laravel::http::middleware::PreventRequestForgery;
+use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 use laravel::session::StartSession;
 use serde_json::json;
 
-use crate::http::handlers::services;
+use crate::http::handlers::{authentication, services};
 
 pub fn routes(route: &mut Router) {
   route
     .middleware((EncryptCookies::default(), StartSession, PreventRequestForgery::new()))
     .group(|route| {
+      route
+        .post("/login", authentication::login)
+        .middleware(Throttle::per_minute(5).bucket("api-login"));
+
       route.get("/services", services::index);
       route.post("/services", services::store);
       route.patch("/services/{id}", services::update);
-    });
 
-  route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
+      route.get("/products", async || Json(json!({ "products": [] })));
+      route.post("/products", async || Json(json!({ "products": [] })));
+      route.patch("/products", async || Json(json!({ "products": [] })));
+
+      route.get("/customers", async || Json(json!({ "customers": [] })));
+      route.post("/customers", async || Json(json!({ "customers": [] })));
+      route.patch("/customers", async || Json(json!({ "customers": [] })));
+
+      route.get("/orders", async || Json(json!({ "orders": [] })));
+      route.post("/orders", async || Json(json!({ "orders": [] })));
+      route.patch("/orders", async || Json(json!({ "orders": [] })));
+
+      route.get("/packages", async || Json(json!({ "packages": [] })));
+      route.post("/packages", async || Json(json!({ "packages": [] })));
+      route.patch("/packages", async || Json(json!({ "packages": [] })));
+
+      route.get("/packages/{id}/items", async || Json(json!({ "items": [] })));
+      route.patch("/packages/{id}/items", async || Json(json!({ "items": [] })));
+    });
 
   route.fallback(async || laravel::abort(404));
 }

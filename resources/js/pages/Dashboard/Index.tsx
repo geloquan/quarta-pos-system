@@ -19,7 +19,7 @@ export default function Dashboard({ auth }: AuthProps) {
     const [productCount, setProductCount] = useState<number>();
     const [loadingProducts, setLoadingProducts] = useState(true);
     const [error, setError] = useState<string>();
-    const [previewRole, setPreviewRole] = useState('cashier');
+    const [previewRole, setPreviewRole] = useState('staff');
 
     useEffect(() => {
         const controller = new AbortController();
@@ -168,7 +168,7 @@ export default function Dashboard({ auth }: AuthProps) {
                                 >
                                     <option value="admin">Admin</option>
                                     <option value="manager">Manager</option>
-                                    <option value="cashier">Cashier</option>
+                                    <option value="staff">Staff</option>
                                 </select>
                             </label>
                         )}
