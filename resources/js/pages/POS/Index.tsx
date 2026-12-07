@@ -1,5 +1,5 @@
 import { Head, Link } from "@inertiajs/react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError } from "../../api/client";
 import { ariaKeyShortcuts, KeyLabel, type KeyTone, KeyTag, useHotkeys } from "./Hotkeys";
@@ -18,6 +18,7 @@ interface CatalogItem {
 
 interface CartLine extends CatalogItem {
   quantity: number;
+  staff?: string;
 }
 
 interface CatalogResponse {
@@ -68,7 +69,7 @@ interface SaleRecord {
   method: PaymentMethod;
   total: number;
   adjustment?: Adjustment;
-  lines: { name: string; quantity: number; price: number }[];
+  lines: { name: string; quantity: number; price: number; staff?: string }[];
 }
 
 interface ToastState {
@@ -94,6 +95,19 @@ const categoryKeys: Record<Category, string> = {
 };
 const paymentMethods: PaymentMethod[] = ["Cash", "Card", "E-wallet"];
 const paymentKeys: Record<PaymentMethod, string> = { Cash: "F1", Card: "F2", "E-wallet": "F3" };
+
+/** Fixed row metrics so the number of rows that fit can be measured exactly. */
+const ROW_HEIGHT = 52; // px
+const ROW_GAP = 6; // px, matches space-y-1.5
+const MIN_PAGE_SIZE = 3;
+
+/** Basket rows: fixed height so the number that fit can be measured. */
+const CART_ROW_HEIGHT = 64; // px, matches h-16
+const CART_ROW_GAP = 6; // px, matches space-y-1.5
+const MAX_PAGE_SIZE = 10; // hotkeys 1–9 and 0
+
+/** Height of one row of action tiles. */
+const ACTION_ROW_HEIGHT = "4.75rem";
 
 const HELD_KEY = "pos.heldOrders";
 const SALES_KEY = "pos.sales";
@@ -141,8 +155,64 @@ function nextOrderNumber(orders: HeldOrder[]) {
   return Math.max(0, ...orders.map((order) => order.number)) + 1;
 }
 
+function individualCartLines(lines: CartLine[]) {
+  return lines.flatMap((line) =>
+    Array.from({ length: Math.max(0, Math.floor(line.quantity)) }, () => ({ ...line, quantity: 1 })),
+  );
+}
+
 function isToday(iso: string) {
   return new Date(iso).toDateString() === new Date().toDateString();
+}
+/* -------------------------------------------------------------------------- */
+/* Kiosk guard: stops the browser from acting on its own shortcuts.           */
+/* -------------------------------------------------------------------------- */
+
+const BLOCKED_CTRL_KEYS = new Set([
+  "p", "s", "o", "u", "f", "g", "h", "j", "d", "e", "k", "l", "r", "b", "n", "t", "w",
+  "+", "-", "=", "0",
+]);
+
+function useKioskGuard() {
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const key = event.key.toLowerCase();
+      const mod = event.ctrlKey || event.metaKey;
+
+      const block =
+        // Every function key, including F11 (fullscreen), F12 (devtools), F5 (reload), F1 (help), F3 (find), F6, F7 (caret browsing), F10
+        /^f([1-9]|1[0-2])$/.test(key) ||
+        // Back / forward / home
+        (event.altKey && ["arrowleft", "arrowright", "home"].includes(key)) ||
+        // Ctrl/Cmd shortcuts (print, save, find, zoom, reload, view-source, history, downloads, ...)
+        // Ctrl+A/C/V/X/Z/Y are left alone so text fields keep working.
+        (mod && BLOCKED_CTRL_KEYS.has(key)) ||
+        // Dev tools and hard reload
+        (mod && event.shiftKey && ["i", "j", "c", "r", "delete"].includes(key)) ||
+        // Menu key / Shift+F10 context menu
+        key === "contextmenu" ||
+        (event.shiftKey && key === "f10");
+
+      if (block) event.preventDefault();
+    }
+
+    const stop = (event: Event) => event.preventDefault();
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) event.preventDefault(); // Ctrl+scroll / pinch zoom
+    };
+
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    window.addEventListener("contextmenu", stop); // right-click menu
+    window.addEventListener("dragstart", stop);
+    window.addEventListener("wheel", onWheel, { passive: false });
+
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+      window.removeEventListener("contextmenu", stop);
+      window.removeEventListener("dragstart", stop);
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, []);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -168,7 +238,12 @@ function buildDailyReport(sales: SaleRecord[], day: Date) {
 
   const rows = sales
     .map((sale) => {
-      const items = sale.lines.map((line) => `${line.quantity}× ${escapeHtml(line.name)}`).join(", ");
+      const items = sale.lines
+        .map(
+          (line) =>
+            `${line.quantity}× ${escapeHtml(line.name)}${line.staff ? ` · ${escapeHtml(line.staff)}` : ""}`,
+        )
+        .join(", ");
       const adjustment = sale.adjustment
         ? `<div class="note">${sale.adjustment.direction === "discount" ? "Discount" : "Surcharge"} ${formatPrice(
           sale.adjustment.amount,
@@ -273,6 +348,7 @@ function ToastPanel({ toast, onClose }: { toast?: ToastState; onClose: () => voi
             {toast.message && <p className="mt-0.5 text-sm leading-5 text-white/75">{toast.message}</p>}
           </div>
           <button
+            aria-keyshortcuts="Escape"
             aria-label="Dismiss notification"
             className={`grid size-11 shrink-0 place-items-center rounded-xl bg-white/10 text-xl font-semibold transition hover:bg-white/20 ${focusRing}`}
             onClick={onClose}
@@ -345,6 +421,7 @@ function Modal({
             {description && <p className="mt-1 text-sm leading-5 text-[#728078]">{description}</p>}
           </div>
           <button
+            aria-keyshortcuts="Escape"
             aria-label="Close"
             className={`grid size-11 shrink-0 place-items-center rounded-xl bg-[#f0f3f0] text-xl font-semibold text-[#526258] transition hover:bg-[#e6ece7] ${focusRing}`}
             onClick={onClose}
@@ -366,6 +443,8 @@ const fieldClass =
   "h-14 w-full rounded-xl border-2 border-[#dce4dd] bg-[#f7f9f7] px-4 text-base font-medium outline-none transition placeholder:font-normal placeholder:text-[#97a198] focus:border-[#3f8062] focus:bg-white focus:ring-4 focus:ring-[#3f8062]/10";
 const secondaryButton = `inline-flex min-h-14 items-center justify-center rounded-xl border-2 border-[#dce4dd] bg-white px-6 text-base font-bold text-[#40564a] transition hover:bg-[#f0f5ef] ${focusRing}`;
 const primaryButton = `inline-flex min-h-14 items-center justify-center rounded-xl bg-[#38734e] px-6 text-base font-bold text-white shadow-sm transition hover:bg-[#2f6543] disabled:cursor-not-allowed disabled:bg-[#9bad9d] disabled:shadow-none ${focusRing}`;
+const pagerButton = secondaryButton.replace("min-h-14", "min-h-11");
+const cartPagerButton = pagerButton.replace("px-6", "px-3");
 
 function Segmented<T extends string>({
                                        label,
@@ -451,6 +530,7 @@ function CustomerModal({
   useHotkeys([
     { keys: "F8", onTrigger: save },
     { keys: "F2", target: searchRef },
+    ...matches.map((customer, index) => ({ keys: `Alt+${index + 1}`, onTrigger: () => onSelect(customer) })),
     ...(current ? [{ keys: "F6", onTrigger: () => onSelect(undefined) }] : []),
   ]);
 
@@ -509,14 +589,18 @@ function CustomerModal({
             </label>
             <ul className="mt-3 space-y-2">
               {matches.length ? (
-                matches.map((customer) => (
+                matches.map((customer, index) => (
                   <li key={customer.id ?? customer.name}>
                     <button
                       className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-4 text-left transition hover:border-[#9dbb9e] hover:bg-[#f3f8f2] ${focusRing}`}
+                      aria-keyshortcuts={ariaKeyShortcuts(`Alt+${index + 1}`)}
                       onClick={() => onSelect(customer)}
                       type="button"
                     >
-                      <span className="font-semibold text-[#29382f]">{customer.name}</span>
+                      <span className="flex min-w-0 items-center gap-3">
+                        <KeyTag value={`Alt+${index + 1}`} />
+                        <span className="truncate font-semibold text-[#29382f]">{customer.name}</span>
+                      </span>
                       <span className="text-sm tabular-nums text-[#89958c]">{customer.phone ?? ""}</span>
                     </button>
                   </li>
@@ -684,10 +768,15 @@ function CheckoutModal({
     });
   }
 
-  // F1–F3 pick the payment method (see Segmented), F4 jumps to the cash field, F8 charges.
   useHotkeys([
     { keys: "F8", onTrigger: confirm },
     { keys: "F4", target: cashRef },
+    ...(method === "Cash"
+      ? quickCash.map((amount, index) => ({
+        keys: `Shift+${index + 1}`,
+        onTrigger: () => setTendered(String(amount)),
+      }))
+      : []),
   ]);
 
   return (
@@ -785,14 +874,15 @@ function CheckoutModal({
                 <KeyTag className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2" value="F4" />
               </span>
               <div className="flex flex-wrap gap-2">
-                {quickCash.map((amount) => (
+                {quickCash.map((amount, index) => (
                   <button
                     key={amount}
+                    aria-keyshortcuts={ariaKeyShortcuts(`Shift+${index + 1}`)}
                     className={`min-h-11 rounded-lg bg-[#edf3e9] px-4 text-sm font-bold tabular-nums text-[#40564a] transition hover:bg-[#e0ebdb] ${focusRing}`}
                     onClick={() => setTendered(String(amount))}
                     type="button"
                   >
-                    {formatPrice(amount)}
+                    <KeyLabel hotkey={`Shift+${index + 1}`}>{formatPrice(amount)}</KeyLabel>
                   </button>
                 ))}
               </div>
@@ -883,7 +973,7 @@ const tileUnavailable = "cursor-not-allowed border-2 border-dashed border-white/
 function ActionTile({ action, hotkeysEnabled }: { action: ActionTileConfig; hotkeysEnabled: boolean }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [pressed, setPressed] = useState(false);
-  const timer = useRef<number>();
+  const timer = useRef<number | undefined>(undefined);
   const { row, col, rowSpan = 1, colSpan = 1 } = action.cell;
   const style = tileClasses[action.tone];
   const large = rowSpan > 1;
@@ -1006,10 +1096,10 @@ function ActionGrid({ actions, hotkeysEnabled }: { actions: ActionTileConfig[]; 
     <div
       role="group"
       aria-label="Sale actions"
-      className="mt-4 grid gap-3"
+      className="mt-3 grid gap-2"
       style={{
         gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-        gridTemplateRows: `repeat(${rows}, 5.75rem)`,
+        gridTemplateRows: `repeat(${rows}, ${ACTION_ROW_HEIGHT})`,
       }}
     >
       {emptyCells.map(({ row, col }) => (
@@ -1027,11 +1117,162 @@ function ActionGrid({ actions, hotkeysEnabled }: { actions: ActionTileConfig[]; 
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* Page                                                                       */
-/* -------------------------------------------------------------------------- */
+function AddItemModal({
+  item,
+  onClose,
+  onConfirm,
+}: {
+  item: CatalogItem;
+  onClose: () => void;
+  onConfirm: (staff: string) => void;
+}) {
+  const [staff, setStaff] = useState("");
+  const [error, setError] = useState("");
+  const staffInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    staffInputRef.current?.focus();
+    return () => {
+      if (previousFocus instanceof HTMLElement) previousFocus.focus();
+    };
+  }, []);
+
+  function submit(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    const assignedStaff = staff.trim();
+    if (!assignedStaff) {
+      setError("Enter the staff member’s name or employee ID.");
+      staffInputRef.current?.focus();
+      return;
+    }
+
+    onConfirm(assignedStaff);
+  }
+
+  useHotkeys([{ keys: "F8", onTrigger: () => submit() }]);
+
+  return (
+    <Modal
+      title="Confirm item"
+      description="Assign this item to a staff member before adding it to the sale."
+      onClose={onClose}
+      footer={
+        <>
+          <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+            <KeyLabel hotkey="Esc">Cancel</KeyLabel>
+          </button>
+          <button
+            aria-keyshortcuts={ariaKeyShortcuts("F8")}
+            className={primaryButton}
+            form="add-item-form"
+            type="submit"
+          >
+            <KeyLabel hotkey="F8" tone="onDark">
+              Confirm and add
+            </KeyLabel>
+          </button>
+        </>
+      }
+    >
+      <form id="add-item-form" onSubmit={submit}>
+        <div className="rounded-xl border border-[#dce4dd] bg-[#f7f9f7] p-4">
+          <p className="text-xs font-bold uppercase tracking-wide text-[#728078]">{item.kind}</p>
+          <p className="mt-1 text-base font-semibold text-[#29382f]">{item.name}</p>
+          <p className="mt-2 text-sm font-bold tabular-nums text-[#315b45]">{formatPrice(priceOf(item))}</p>
+        </div>
+        <label className="mt-5 block text-sm font-semibold text-[#35483d]" htmlFor="item-staff">
+          Staff member
+        </label>
+        <input
+          ref={staffInputRef}
+          aria-describedby={error ? "item-staff-error" : "item-staff-hint"}
+          aria-invalid={Boolean(error)}
+          autoComplete="off"
+          className={`${fieldClass} mt-2`}
+          id="item-staff"
+          onChange={(event) => {
+            setStaff(event.target.value);
+            if (error) setError("");
+          }}
+          placeholder="Enter staff name or employee ID"
+          required
+          type="text"
+          value={staff}
+        />
+        {error ? (
+          <p className="mt-2 text-sm font-medium text-[#8f2a1f]" id="item-staff-error" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p className="mt-2 text-xs leading-5 text-[#849188]" id="item-staff-hint">
+            This assignment is kept with the item in this sale.
+          </p>
+        )}
+      </form>
+    </Modal>
+  );
+}
+/** Hold Delete and press 1–9 or 0. Runs in the capture phase so the plain digit never reaches the catalog hotkeys. */
+function useDeleteChord(onPick: (index: number) => void, enabled: boolean) {
+  const latest = useRef(onPick);
+  latest.current = onPick;
+
+  useEffect(() => {
+    if (!enabled) return;
+    let held = false;
+
+    const isField = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
+    const onDown = (event: KeyboardEvent) => {
+      if (isField(event.target)) return; // Delete keeps working normally while typing
+      if (event.key === "Delete") {
+        held = true;
+        event.preventDefault();
+        return;
+      }
+      if (!held) return;
+      const match = /^(?:Digit|Numpad)(\d)$/.exec(event.code);
+      if (!match) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      const digit = Number(match[1]);
+      latest.current(digit === 0 ? 9 : digit - 1);
+    };
+    const onUp = (event: KeyboardEvent) => {
+      if (event.key === "Delete") held = false;
+    };
+    const reset = () => {
+      held = false;
+    };
+
+    window.addEventListener("keydown", onDown, true);
+    window.addEventListener("keyup", onUp, true);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("keydown", onDown, true);
+      window.removeEventListener("keyup", onUp, true);
+      window.removeEventListener("blur", reset);
+    };
+  }, [enabled]);
+}
+
+/** Two keycaps: Del + digit. KeyTag can't show this itself because it reads "Del+1" as just "1". */
+function ChordTag({ digit }: { digit: string }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1">
+      <KeyTag value="Del" />
+      <KeyTag value={digit} />
+    </span>
+  );
+}
 
 export default function PointOfSale() {
+  useKioskGuard();
+
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [category, setCategory] = useState<Category>("All items");
@@ -1045,17 +1286,43 @@ export default function PointOfSale() {
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [storageReady, setStorageReady] = useState(false);
   const [modal, setModal] = useState<"customer" | "held" | "checkout" | "adjustment" | null>(null);
+  const [pendingItem, setPendingItem] = useState<CatalogItem>();
+  const [selectedItemIndex, setSelectedItemIndex] = useState(0);
+  const [catalogPage, setCatalogPage] = useState(0);
   const [toast, setToast] = useState<ToastState>();
   const toastTimers = useRef<number[]>([]);
   const searchRef = useRef<HTMLInputElement>(null);
+  const catalogGroupRef = useRef<HTMLDivElement>(null);
+  const itemButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Page hotkeys pause while a modal is open; the modal registers its own.
-  const hotkeysEnabled = modal === null;
+  const hotkeysEnabled = modal === null && pendingItem === undefined;
 
   useHotkeys(
     [
       { keys: "F2", target: searchRef },
-      ...categories.map((tab) => ({ keys: categoryKeys[tab], onTrigger: () => setCategory(tab) })),
+      ...categories.map((tab) => ({
+        keys: categoryKeys[tab],
+        onTrigger: () => {
+          setCategory(tab);
+          setSelectedItemIndex(0);
+          setCatalogPage(0);
+        },
+      })),
+      { keys: "ArrowUp", onTrigger: () => navigateCatalogPage(-1) },
+      { keys: "ArrowDown", onTrigger: () => navigateCatalogPage(1) },
+      ...Array.from({ length: 10 }, (_, index) => {
+        const key = index === 9 ? "0" : String(index + 1);
+        return {
+          keys: key,
+          onTrigger: () => {
+            const item = pagedItems[index];
+            if (!item) return;
+            setSelectedItemIndex(index);
+            setPendingItem(item);
+          },
+        };
+      }),
     ],
     hotkeysEnabled,
   );
@@ -1078,6 +1345,9 @@ export default function PointOfSale() {
   }, []);
 
   useEffect(() => () => toastTimers.current.forEach((timer) => window.clearTimeout(timer)), []);
+
+  // Esc dismisses the toast.
+  useHotkeys(toast?.open ? [{ keys: "Escape", onTrigger: dismissToast }] : [], hotkeysEnabled);
 
   // Held orders and completed sales are kept in this browser until an API is connected.
   useEffect(() => {
@@ -1151,31 +1421,110 @@ export default function PointOfSale() {
     );
   }, [category, items, search]);
 
+  const hasList = !loading && visibleItems.length > 0;
+
+  useEffect(() => {
+    const element = listRef.current;
+    if (!element) return;
+
+    const measure = () => {
+      const fit = Math.floor((element.clientHeight + ROW_GAP) / (ROW_HEIGHT + ROW_GAP));
+      setPageSize(Math.max(MIN_PAGE_SIZE, Math.min(MAX_PAGE_SIZE, fit)));
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasList]);
+
+  const [pageSize, setPageSize] = useState(MAX_PAGE_SIZE);
+  const [cartPage, setCartPage] = useState(0);
+  const [cartPageSize, setCartPageSize] = useState(MAX_PAGE_SIZE);
+  const cartListRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const pageCount = Math.ceil(visibleItems.length / pageSize);
+  const pagedItems = visibleItems.slice(catalogPage * pageSize, (catalogPage + 1) * pageSize);
+
+  useEffect(() => {
+    setSelectedItemIndex(0);
+    setCatalogPage(0);
+  }, [category, search]);
+
+  useEffect(() => {
+    setCatalogPage((current) => Math.min(current, Math.max(pageCount - 1, 0)));
+  }, [pageCount]);
+
   const total = cart.reduce((sum, line) => sum + priceOf(line) * line.quantity, 0);
-  const count = cart.reduce((sum, line) => sum + line.quantity, 0);
+  const count = cart.length;
   const hasItems = cart.length > 0;
   const todaysSales = sales.filter((sale) => isToday(sale.at));
 
-  function addToCart(item: CatalogItem) {
-    setCart((current) => {
-      const existing = current.find((line) => line.id === item.id && line.kind === item.kind);
-      if (existing) {
-        return current.map((line) =>
-          line.id === item.id && line.kind === item.kind ? { ...line, quantity: line.quantity + 1 } : line,
-        );
-      }
-      return [...current, { ...item, quantity: 1 }];
-    });
+  const cartPageCount = Math.ceil(cart.length / cartPageSize);
+  const pagedCart = cart.slice(cartPage * cartPageSize, (cartPage + 1) * cartPageSize);
+  const hasCart = cart.length > 0;
+
+  // Fit as many basket rows as the panel height allows.
+  useEffect(() => {
+    const element = cartListRef.current;
+    if (!element) return;
+
+    const measure = () => {
+      const fit = Math.floor((element.clientHeight + CART_ROW_GAP) / (CART_ROW_HEIGHT + CART_ROW_GAP));
+      setCartPageSize(Math.max(1, Math.min(MAX_PAGE_SIZE, fit)));
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasCart]);
+
+  // Keep the page valid after removals, and jump to the newest item after an add.
+  useEffect(() => {
+    setCartPage((current) => Math.min(current, Math.max(cartPageCount - 1, 0)));
+  }, [cartPageCount, cart.length]);
+
+  function navigateCartPage(direction: -1 | 1) {
+    setCartPage((current) => Math.max(0, Math.min(current + direction, cartPageCount - 1)));
   }
 
-  function changeQuantity(item: CartLine, difference: number) {
-    setCart((current) =>
-      current
-        .map((line) =>
-          line.id === item.id && line.kind === item.kind ? { ...line, quantity: line.quantity + difference } : line,
-        )
-        .filter((line) => line.quantity > 0),
-    );
+  // Hold Delete + 1–9 / 0 removes that row on the current page.
+  useDeleteChord((index) => {
+    if (pagedCart[index]) removeCartItem(cartPage * cartPageSize + index);
+  }, hotkeysEnabled);
+
+  useHotkeys(
+    [
+      { keys: "PageUp", onTrigger: () => navigateCartPage(-1) },
+      { keys: "PageDown", onTrigger: () => navigateCartPage(1) },
+    ],
+    hotkeysEnabled,
+  );
+
+  function confirmAddItem(item: CatalogItem, staff: string) {
+    setCart((current) => [...current, { ...item, quantity: 1, staff }]);
+    setCartPage(Number.MAX_SAFE_INTEGER); // clamped to the last page by the effect above
+    setPendingItem(undefined);
+    showToast("success", "Item added", `${item.name} assigned to ${staff}.`);
+  }
+
+  function removeCartItem(index: number) {
+    setCart((current) => current.filter((_, itemIndex) => itemIndex !== index));
+  }
+
+  function openAddItem(item: CatalogItem, index: number) {
+    setSelectedItemIndex(index);
+    setPendingItem(item);
+  }
+
+  function navigateCatalogPage(direction: -1 | 1) {
+    const nextPage = Math.max(0, Math.min(catalogPage + direction, pageCount - 1));
+    if (nextPage === catalogPage) return;
+    catalogGroupRef.current?.focus();
+    setCatalogPage(nextPage);
+    setSelectedItemIndex(0);
   }
 
   function clearSale() {
@@ -1202,7 +1551,7 @@ export default function PointOfSale() {
       : undefined;
 
     setHeld((current) => [...current.filter((order) => order.id !== id), ...(parked ? [parked] : [])]);
-    setCart(target.lines);
+    setCart(individualCartLines(target.lines));
     setCustomer(target.customer);
     setModal(null);
     showToast(
@@ -1257,7 +1606,12 @@ export default function PointOfSale() {
       method: payment.method,
       total: payment.total,
       adjustment: payment.adjustment,
-      lines: cart.map((line) => ({ name: line.name, quantity: line.quantity, price: priceOf(line) })),
+      lines: cart.map((line) => ({
+        name: line.name,
+        quantity: line.quantity,
+        price: priceOf(line),
+        staff: line.staff,
+      })),
     };
     setSales((current) => [...current, record].slice(-500));
 
@@ -1391,9 +1745,9 @@ export default function PointOfSale() {
           </div>
         </header>
 
-        <main className="mx-auto grid min-h-[calc(100vh-72px)] max-w-[1800px] gap-4 p-3 sm:p-5 xl:grid-cols-[minmax(0,1.9fr)_minmax(360px,0.8fr)] xl:gap-5 xl:p-6">
-          <section className="flex min-h-[650px] flex-col gap-4" aria-label="Catalog">
-            <div className="flex min-h-0 flex-1 flex-col rounded-2xl border border-[#dce1dc] bg-white p-4 shadow-sm sm:p-5">
+        <main className="mx-auto grid min-h-[calc(100vh-72px)] max-w-[1800px] gap-3 p-3 sm:p-4 xl:h-[calc(100dvh-72px)] xl:min-h-0 xl:grid-cols-[minmax(0,1.9fr)_minmax(360px,0.8fr)] xl:grid-rows-[minmax(0,1fr)] xl:gap-4 xl:p-4">
+          <section className="flex min-h-[650px] flex-col gap-3 xl:min-h-0" aria-label="Catalog">
+            <div className="flex min-h-[420px] flex-1 flex-col rounded-2xl border border-[#dce1dc] bg-white p-3 shadow-sm sm:p-4 xl:min-h-0">
               <label className="relative block">
                 <span className="sr-only">Search products and services</span>
                 <span
@@ -1405,8 +1759,12 @@ export default function PointOfSale() {
                 <input
                   ref={searchRef}
                   aria-keyshortcuts={ariaKeyShortcuts("F2")}
-                  className="h-14 w-full rounded-xl border-2 border-[#dce4dd] bg-[#f7f9f7] pl-12 pr-16 text-base font-medium outline-none transition placeholder:font-normal placeholder:text-[#97a198] focus:border-[#3f8062] focus:bg-white focus:ring-4 focus:ring-[#3f8062]/10"
-                  onChange={(event) => setSearch(event.target.value)}
+                  className="h-12 w-full rounded-xl border-2 border-[#dce4dd] bg-[#f7f9f7] pl-12 pr-16 text-base font-medium outline-none transition placeholder:font-normal placeholder:text-[#97a198] focus:border-[#3f8062] focus:bg-white focus:ring-4 focus:ring-[#3f8062]/10"
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setSelectedItemIndex(0);
+                    setCatalogPage(0);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Escape") {
                       setSearch("");
@@ -1420,7 +1778,7 @@ export default function PointOfSale() {
                 <KeyTag className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2" value="F2" />
               </label>
 
-              <div className="mt-4 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Catalog categories">
+              <div className="mt-3 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Catalog categories">
                 {categories.map((tab) => {
                   const active = category === tab;
                   return (
@@ -1428,10 +1786,14 @@ export default function PointOfSale() {
                       key={tab}
                       aria-keyshortcuts={ariaKeyShortcuts(categoryKeys[tab])}
                       aria-pressed={active}
-                      className={`min-h-12 shrink-0 rounded-xl px-5 text-sm font-semibold transition ${focusRing} ${
+                      className={`min-h-11 shrink-0 rounded-xl px-5 text-sm font-semibold transition ${focusRing} ${
                         active ? "bg-[#173b32] text-white shadow-sm" : "bg-[#f0f3f0] text-[#526258] hover:bg-[#e6ece7]"
                       }`}
-                      onClick={() => setCategory(tab)}
+                      onClick={() => {
+                        setCategory(tab);
+                        setSelectedItemIndex(0);
+                        setCatalogPage(0);
+                      }}
                       type="button"
                     >
                       <KeyLabel hotkey={categoryKeys[tab]} tone={active ? "onDark" : "onLight"}>
@@ -1440,8 +1802,20 @@ export default function PointOfSale() {
                     </button>
                   );
                 })}
-                <span className="ml-auto hidden self-center pr-2 text-xs font-medium text-[#89958c] sm:block">
-                  {visibleItems.length} items
+                <span
+                  aria-live="polite"
+                  className="ml-auto shrink-0 self-center whitespace-nowrap rounded-xl bg-[#edf3e9] px-4 py-2 text-sm font-medium tabular-nums text-[#40564a]"
+                >
+                  {visibleItems.length ? (
+                    <>
+                      <strong className="text-base font-bold text-[#173b32]">
+                        {catalogPage * pageSize + 1}–{Math.min((catalogPage + 1) * pageSize, visibleItems.length)}
+                      </strong>{" "}
+                      of <strong className="text-base font-bold text-[#173b32]">{visibleItems.length}</strong> items
+                    </>
+                  ) : (
+                    "0 items"
+                  )}
                 </span>
               </div>
 
@@ -1455,31 +1829,79 @@ export default function PointOfSale() {
               )}
 
               {loading ? (
-                <div className="mt-5 grid flex-1 grid-cols-2 content-start gap-3 sm:grid-cols-3 2xl:grid-cols-4">
+                <div className="mt-5 min-h-0 flex-1 space-y-2 overflow-hidden">
                   {Array.from({ length: 8 }, (_, index) => (
-                    <div key={index} className="h-36 animate-pulse rounded-2xl bg-[#edf1ed]" />
+                    <div key={index} className="h-16 animate-pulse rounded-xl bg-[#edf1ed]" />
                   ))}
                 </div>
               ) : visibleItems.length ? (
-                <div className="mt-5 grid flex-1 content-start grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3 2xl:grid-cols-4">
-                  {visibleItems.map((item) => (
+                <div
+                  ref={catalogGroupRef}
+                  aria-label="Catalog items. Use Arrow Up and Arrow Down to change pages. Press 1 through 9 or 0 to choose an item on this page."
+                  className="mt-3 flex min-h-0 flex-1 flex-col"
+                  role="group"
+                  tabIndex={0}
+                >
+                  <div ref={listRef} className="min-h-0 flex-1 space-y-1.5 overflow-hidden">
+                    {pagedItems.map((item, index) => {
+                      const hotkey = index < 9 ? String(index + 1) : index === 9 ? "0" : undefined;
+                      const selected = index === selectedItemIndex;
+                      return (
+                        <button
+                          key={`${item.kind}-${item.id}`}
+                          ref={(element) => {
+                            itemButtonRefs.current[index] = element;
+                          }}
+                          aria-keyshortcuts={hotkey ? ariaKeyShortcuts(hotkey) : undefined}
+                          aria-pressed={selected}
+                          className={`flex h-[52px] w-full shrink-0 items-center gap-3 rounded-xl border-2 px-4 text-left transition ${
+                            selected
+                              ? "border-[#8bab69] bg-[#f3f8f2]"
+                              : "border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]"
+                          } ${focusRing}`}
+                          onClick={() => openAddItem(item, index)}
+                          onFocus={() => setSelectedItemIndex(index)}
+                          type="button"
+                        >
+                          {hotkey && <KeyTag value={hotkey} />}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold leading-5 text-[#29382f] sm:text-base">
+                              {item.name}
+                            </span>
+                            <span className="mt-0 block text-[11px] font-semibold uppercase leading-4 tracking-wide text-[#849188]">
+                              {item.kind}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-sm font-bold tabular-nums text-[#315b45] sm:text-base">
+                            {formatPrice(priceOf(item))}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <nav aria-label="Catalog pagination" className="mt-2 flex items-center justify-between">
                     <button
-                      key={`${item.kind}-${item.id}`}
-                      className={`group flex min-h-36 flex-col items-start justify-between rounded-2xl border-2 border-[#e1e7e1] bg-[#fbfcfb] p-4 text-left transition hover:border-[#9dbb9e] hover:bg-[#f3f8f2] hover:shadow-md active:scale-[0.98] sm:min-h-40 sm:p-5 ${focusRing}`}
-                      onClick={() => addToCart(item)}
+                      aria-keyshortcuts={ariaKeyShortcuts("ArrowUp")}
+                      className={secondaryButton}
+                      disabled={catalogPage === 0}
+                      onClick={() => navigateCatalogPage(-1)}
                       type="button"
                     >
-                      <span className="grid size-10 place-items-center rounded-xl bg-[#e8f0e5] text-xs font-black uppercase tracking-wide text-[#52704e]">
-                        {item.kind === "product" ? "PR" : item.kind === "service" ? "SV" : "PK"}
-                      </span>
-                      <span className="mt-3 line-clamp-2 w-full text-sm font-semibold leading-5 text-[#29382f] sm:text-base">
-                        {item.name}
-                      </span>
-                      <span className="mt-2 text-base font-bold tabular-nums text-[#315b45]">
-                        {formatPrice(priceOf(item))}
-                      </span>
+                      <KeyLabel hotkey="ArrowUp">Previous</KeyLabel>
                     </button>
-                  ))}
+                    <span aria-live="polite" className="text-sm font-medium text-[#526258]">
+                      Page {catalogPage + 1} of {pageCount}
+                    </span>
+                    <button
+                      aria-keyshortcuts={ariaKeyShortcuts("ArrowDown")}
+                      className={secondaryButton}
+                      disabled={catalogPage >= pageCount - 1}
+                      onClick={() => navigateCatalogPage(1)}
+                      type="button"
+                    >
+                      <KeyLabel hotkey="ArrowDown">Next</KeyLabel>
+                    </button>
+                  </nav>
                 </div>
               ) : (
                 <div className="grid flex-1 place-items-center py-12 text-center">
@@ -1500,7 +1922,7 @@ export default function PointOfSale() {
               )}
             </div>
 
-            <section aria-label="Actions" className="rounded-2xl border border-black/40 bg-[#1b241f] p-4 sm:p-5">
+            <section aria-label="Actions" className="rounded-2xl border border-black/40 bg-[#1b241f] p-3 sm:p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-bold text-white">Actions</h2>
@@ -1513,7 +1935,7 @@ export default function PointOfSale() {
           </section>
 
           <aside
-            className="flex min-h-[620px] flex-col rounded-2xl border border-[#dce1dc] bg-white p-4 shadow-sm sm:p-5"
+            className="flex min-h-[420px] flex-col rounded-2xl border border-[#dce1dc] bg-white p-4 shadow-sm sm:p-5"
             aria-label="Current sale"
           >
             <div className="flex items-center justify-between border-b border-[#edf0ed] pb-4">
@@ -1529,43 +1951,63 @@ export default function PointOfSale() {
             </div>
 
             {cart.length ? (
-              <ul className="min-h-0 flex-1 divide-y divide-[#edf0ed] overflow-y-auto">
-                {cart.map((line) => (
-                  <li key={`${line.kind}-${line.id}`} className="py-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="line-clamp-2 text-sm font-semibold leading-5 text-[#29382f]">{line.name}</p>
-                        <p className="mt-1 text-xs capitalize text-[#8a968e]">{line.kind}</p>
-                      </div>
-                      <p className="shrink-0 text-sm font-bold tabular-nums text-[#35483d]">
-                        {formatPrice(priceOf(line) * line.quantity)}
-                      </p>
-                    </div>
-                    <div className="mt-3 flex items-center justify-between">
-                      <p className="text-xs tabular-nums text-[#8a968e]">{formatPrice(priceOf(line))} each</p>
-                      <div className="flex items-center gap-2">
+              <>
+                <ul ref={cartListRef} className="mt-3 min-h-0 flex-1 space-y-1.5 overflow-hidden">
+                  {pagedCart.map((line, index) => {
+                    const cartIndex = cartPage * cartPageSize + index;
+                    const digit = index < 9 ? String(index + 1) : index === 9 ? "0" : undefined;
+                    return (
+                      <li
+                        key={`${line.kind}-${line.id}-${cartIndex}`}
+                        className="flex h-16 items-center gap-2 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-3"
+                      >
+                        {digit && <ChordTag digit={digit} />}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold leading-5 text-[#29382f]">{line.name}</p>
+                          <p className="truncate text-xs capitalize leading-4 text-[#8a968e]">
+                            {line.kind} · {line.staff ?? "Unassigned"}
+                          </p>
+                        </div>
+                        <p className="shrink-0 text-sm font-bold tabular-nums text-[#35483d]">
+                          {formatPrice(priceOf(line))}
+                        </p>
                         <button
-                          aria-label={`Remove one ${line.name}`}
-                          className="grid size-10 place-items-center rounded-lg border border-[#dce4dd] text-lg font-semibold text-[#40564a] transition hover:bg-[#f0f5ef] focus-visible:outline-4 focus-visible:outline-[#8bab69]"
-                          onClick={() => changeQuantity(line, -1)}
+                          aria-keyshortcuts={digit ? `Delete+${digit}` : undefined}
+                          aria-label={`Remove item ${cartIndex + 1}: ${line.name}`}
+                          className={`grid size-10 shrink-0 place-items-center rounded-lg border border-[#dce4dd] text-lg font-semibold text-[#40564a] transition hover:bg-[#f0f5ef] ${focusRing}`}
+                          onClick={() => removeCartItem(cartIndex)}
                           type="button"
                         >
-                          −
+                          ×
                         </button>
-                        <span className="min-w-7 text-center text-sm font-bold tabular-nums">{line.quantity}</span>
-                        <button
-                          aria-label={`Add one ${line.name}`}
-                          className="grid size-10 place-items-center rounded-lg border border-[#dce4dd] text-lg font-semibold text-[#40564a] transition hover:bg-[#f0f5ef] focus-visible:outline-4 focus-visible:outline-[#8bab69]"
-                          onClick={() => changeQuantity(line, 1)}
-                          type="button"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <nav aria-label="Basket pagination" className="mt-2 flex items-center justify-between gap-2">
+                  <button
+                    aria-keyshortcuts={ariaKeyShortcuts("PageUp")}
+                    className={cartPagerButton}
+                    disabled={cartPage === 0}
+                    onClick={() => navigateCartPage(-1)}
+                    type="button"
+                  >
+                    <KeyLabel hotkey="PageUp">Prev</KeyLabel>
+                  </button>
+                  <span aria-live="polite" className="text-sm font-medium tabular-nums text-[#526258]">
+                    {cartPage + 1} / {cartPageCount}
+                  </span>
+                  <button
+                    aria-keyshortcuts={ariaKeyShortcuts("PageDown")}
+                    className={cartPagerButton}
+                    disabled={cartPage >= cartPageCount - 1}
+                    onClick={() => navigateCartPage(1)}
+                    type="button"
+                  >
+                    <KeyLabel hotkey="PageDown">Next</KeyLabel>
+                  </button>
+                </nav>
+              </>
             ) : (
               <div className="grid flex-1 place-items-center py-10 text-center">
                 <div>
@@ -1609,6 +2051,13 @@ export default function PointOfSale() {
           onClose={closeModal}
           onConfirm={completeSale}
           subtotal={total}
+        />
+      )}
+      {pendingItem && (
+        <AddItemModal
+          item={pendingItem}
+          onClose={() => setPendingItem(undefined)}
+          onConfirm={(staff) => confirmAddItem(pendingItem, staff)}
         />
       )}
     </>
