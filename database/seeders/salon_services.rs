@@ -9,9 +9,9 @@ pub async fn salon_services() -> laravel::Result<()> {
   let user = User::first_or_create(
     User::employee_id.eq("TEST-001"),
     create!(User::factory() {
-      name: "Test User",
-      employee_id: "TEST-001",
-      password: "password",
+      name: "Marco Angelo",
+      employee_id: "1111",
+      password: "1234",
       role: Role::SuperAdmin
     }),
   )
