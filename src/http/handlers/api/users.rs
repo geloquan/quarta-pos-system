@@ -15,7 +15,14 @@ pub struct UserFilters {
   pub per_page: u32,
 }
 
-pub async fn index(Query(filters): Query<UserFilters>) -> laravel::Result<Json<Paginator<User>>> {
+pub async fn index(
+  Authenticated(current_user): Authenticated<User>,
+  Query(filters): Query<UserFilters>,
+) -> laravel::Result<Json<Paginator<User>>> {
+  if !matches!(current_user.role, Role::Admin | Role::SuperAdmin) {
+    laravel::abort!(403);
+  }
+
   let users = User::query()
     .order_by(User::id.desc())
     .paginate(u64::from(filters.per_page))
@@ -37,7 +44,14 @@ pub struct NewUser {
   pub role: Role,
 }
 
-pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<NewUser>) -> laravel::Result<Created<User>> {
+pub async fn store(
+  Authenticated(user): Authenticated<User>,
+  Valid(input): Valid<NewUser>,
+) -> laravel::Result<Created<User>> {
+  if !matches!(user.role, Role::Admin | Role::SuperAdmin) {
+    laravel::abort!(403);
+  }
+
   let role = Role::parse(input.role.as_str()).ok_or_else(|| laravel::Error::msg("Invalid role"))?;
 
   if role == Role::SuperAdmin {
@@ -73,6 +87,10 @@ pub async fn update(
   Params(user_id): Params<i64>,
   Valid(input): Valid<UpdateUser>,
 ) -> laravel::Result<Json<User>> {
+  if !matches!(current_user.role, Role::Admin | Role::SuperAdmin) {
+    laravel::abort!(403);
+  }
+
   let updated_user = transaction(async move |_| {
     let user = User::find(user_id)
       .await?
@@ -98,8 +116,11 @@ pub async fn update(
     })
     .await?;
 
-    Ok(User::find(user_id).await?
-      .ok_or_else(|| laravel::Error::msg("User not found"))?)
+    Ok(
+      User::find(user_id)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("User not found"))?,
+    )
   })
   .await?;
 

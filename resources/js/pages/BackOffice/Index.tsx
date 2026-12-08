@@ -16,7 +16,6 @@ export default function BackOffice({ auth }: AuthProps) {
   const [productCount, setProductCount] = useState<number>();
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [error, setError] = useState<string>();
-  const [previewRole, setPreviewRole] = useState("staff");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -40,7 +39,7 @@ export default function BackOffice({ auth }: AuthProps) {
   return (
     <>
       <Head title="Back Office" />
-      <AppLayout currentPath="/bo" roleOverride={previewRole} user={user}>
+      <AppLayout currentPath="/bo" user={user}>
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
           <div>
             <p className="text-sm font-medium text-[#6c8b73]">BACK OFFICE</p>
@@ -138,24 +137,8 @@ export default function BackOffice({ auth }: AuthProps) {
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#66816d]">Role-aware workspace</p>
             <h2 className="mt-3 text-xl font-semibold tracking-tight text-[#20372b]">Your tools follow your role.</h2>
             <p className="mt-2 text-sm leading-6 text-[#687c6e]">
-              Navigation is prepared to use the signed-in user’s role. Access checks still belong on the API.
+              Navigation shows the tools available to your signed-in role.
             </p>
-            {!user && (
-              <label className="mt-6 block">
-                <span className="mb-2 block text-[10px] font-bold uppercase tracking-[0.15em] text-[#8a9b8a]">
-                  Preview navigation as
-                </span>
-                <select
-                  className="h-11 w-full rounded-xl border border-[#d8e4d7] bg-white/80 px-3 text-sm font-semibold capitalize text-[#385543] outline-none focus:border-[#3f8062] focus:ring-4 focus:ring-[#3f8062]/10"
-                  onChange={(event) => setPreviewRole(event.target.value)}
-                  value={previewRole}
-                >
-                  <option value="admin">Admin</option>
-                  <option value="manager">Manager</option>
-                  <option value="staff">Staff</option>
-                </select>
-              </label>
-            )}
             {user && (
               <div className="mt-6 rounded-xl border border-[#d8e4d7] bg-white/70 px-4 py-3">
                 <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#8a9b8a]">Current role</p>

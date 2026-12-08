@@ -1,42 +1,15 @@
-import { Head } from '@inertiajs/react';
-import { useState, type FormEvent } from 'react';
-
-import { api, ApiError } from '../../api/client';
-
-interface LoginResponse {
-    user: {
-        id: number;
-        name: string;
-        role?: string;
-    };
-}
+import {Head, useForm} from '@inertiajs/react';
+import type {FormEvent} from 'react';
 
 export default function Login() {
-    const [employeeId, setEmployeeId] = useState('');
-    const [password, setPassword] = useState('');
-    const [error, setError] = useState<string>();
-    const [submitting, setSubmitting] = useState(false);
+    const {data, setData, post, processing, errors} = useForm({
+        employee_id: '',
+        password: '',
+    });
 
-    async function submit(event: FormEvent<HTMLFormElement>) {
+    function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        setError(undefined);
-        setSubmitting(true);
-
-        try {
-            await api.post<LoginResponse>('/login', {
-                employee_id: employeeId,
-                password,
-            });
-            window.location.assign('/bo');
-        } catch (requestError) {
-            setError(
-                requestError instanceof ApiError
-                    ? requestError.message
-                    : 'Unable to reach the sign-in API. Please try again.',
-            );
-        } finally {
-            setSubmitting(false);
-        }
+        post('/login');
     }
 
     return (
@@ -98,10 +71,10 @@ export default function Login() {
                                 <input
                                     autoComplete="username"
                                     className="h-12 w-full rounded-xl border border-[#dce4de] bg-white px-4 text-sm outline-none transition placeholder:text-[#a2aea6] focus:border-[#3f8062] focus:ring-4 focus:ring-[#3f8062]/10"
-                                    onChange={(event) => setEmployeeId(event.target.value)}
+                                    onChange={(event) => setData('employee_id', event.target.value)}
                                     placeholder="e.g. QRT-1042"
                                     required
-                                    value={employeeId}
+                                    value={data.employee_id}
                                 />
                             </label>
 
@@ -110,29 +83,29 @@ export default function Login() {
                                 <input
                                     autoComplete="current-password"
                                     className="h-12 w-full rounded-xl border border-[#dce4de] bg-white px-4 text-sm outline-none transition placeholder:text-[#a2aea6] focus:border-[#3f8062] focus:ring-4 focus:ring-[#3f8062]/10"
-                                    onChange={(event) => setPassword(event.target.value)}
+                                    onChange={(event) => setData('password', event.target.value)}
                                     placeholder="Enter your password"
                                     required
                                     type="password"
-                                    value={password}
+                                    value={data.password}
                                 />
                             </label>
 
-                            {error && (
+                            {(errors.employee_id || errors.password) && (
                                 <p
                                     role="alert"
                                     className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
                                 >
-                                    {error}
+                                    {errors.employee_id ?? errors.password}
                                 </p>
                             )}
 
                             <button
                                 className="flex h-12 w-full items-center justify-center rounded-xl bg-[#123b32] px-4 text-sm font-semibold text-white transition hover:bg-[#1c5144] focus:outline-none focus:ring-4 focus:ring-[#123b32]/20 disabled:cursor-wait disabled:opacity-70"
-                                disabled={submitting}
+                                disabled={processing}
                                 type="submit"
                             >
-                                {submitting ? 'Signing in…' : 'Sign in'}
+                                {processing ? 'Signing in…' : 'Sign in'}
                             </button>
                         </form>
                     </div>

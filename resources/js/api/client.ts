@@ -46,6 +46,16 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     headers,
   });
 
+  if (response.status === 401) {
+    if (window.location.pathname !== "/login") window.location.assign("/login");
+    throw new ApiError("Your session has expired. Please sign in again.", response.status);
+  }
+
+  if (response.status === 419) {
+    window.location.reload();
+    throw new ApiError("Your session has expired. Refreshing the page.", response.status);
+  }
+
   const responseBody = await response.text();
   let payload: unknown;
 

@@ -6,7 +6,6 @@ import type {AuthenticatedUser} from '../types/auth';
 interface Props {
   children: ReactNode;
   currentPath: string;
-  roleOverride?: string;
   user?: AuthenticatedUser | null;
 }
 
@@ -18,16 +17,16 @@ interface NavigationItem {
 
 const navigation: NavigationItem[] = [
   {label: 'Back Office', href: '/bo', roles: []},
-  {label: 'Sales', href: '/pos', roles: ['super-admin', 'admin', 'manager', 'staff']},
+  {label: 'Sales', href: '/pos', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Products', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Services', roles: ['super-admin', 'admin', 'manager']},
-  {label: 'Customers', roles: ['super-admin', 'admin', 'manager', 'staff']},
+  {label: 'Customers', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Reports', roles: ['super-admin', 'admin', 'manager']},
-  {label: 'Users', href: '/bo/users', roles: ['super-admin', 'admin']},
+  {label: 'User Manage', href: '/bo/users', roles: ['admin', 'super-admin']},
 ];
 
-export default function AppLayout({children, currentPath, roleOverride, user}: Props) {
-  const role = user?.role.toLowerCase() ?? roleOverride?.toLowerCase() ?? 'guest';
+export default function AppLayout({children, currentPath, user}: Props) {
+  const role = user?.role.toLowerCase() ?? 'guest';
   const visibleNavigation = navigation.filter(({roles}) => roles.length === 0 || roles.includes(role));
 
   return (
@@ -115,7 +114,7 @@ export default function AppLayout({children, currentPath, roleOverride, user}: P
           </Link>
           <div className="hidden text-sm text-[#73827b] lg:block">
             Point of sale <span className="px-2 text-[#c5cec8]">/</span>{' '}
-            {currentPath === '/bo' ? 'Back Office' : currentPath === '/bo/users' ? 'Users' : 'Workspace'}
+            {currentPath === '/bo' ? 'Back Office' : currentPath === '/bo/users' ? 'User Manage' : 'Workspace'}
           </div>
           <div className="ml-auto flex items-center gap-3">
                         <span
@@ -125,6 +124,16 @@ export default function AppLayout({children, currentPath, roleOverride, user}: P
             <span className="grid size-9 place-items-center rounded-full bg-[#e7eee8] text-xs font-bold text-[#315b4c]">
                             {user?.name.slice(0, 1).toUpperCase() ?? '?'}
                         </span>
+            {user && (
+              <Link
+                href="/logout"
+                method="post"
+                as="button"
+                className="rounded-lg px-3 py-2 text-sm font-medium text-[#52655a] transition hover:bg-[#f0f4f1] hover:text-[#173b32]"
+              >
+                Sign out
+              </Link>
+            )}
           </div>
         </header>
         <main className="mx-auto w-full max-w-[1440px] px-5 py-8 sm:px-8 lg:px-10 lg:py-10">{children}</main>

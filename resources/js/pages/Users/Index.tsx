@@ -1,10 +1,10 @@
-import { Head } from "@inertiajs/react";
-import { type FormEvent, useEffect, useState } from "react";
+import {Head, Link} from "@inertiajs/react";
+import {type FormEvent, useEffect, useState} from "react";
 
-import { api, ApiError } from "../../api/client";
+import {api, ApiError} from "../../api/client";
 import AppLayout from "../../layouts/AppLayout";
-import type { PaginatedResponse } from "../../types/api";
-import type { AuthProps } from "../../types/auth";
+import type {PaginatedResponse} from "../../types/api";
+import type {AuthProps} from "../../types/auth";
 
 interface User {
   id: number;
@@ -19,14 +19,14 @@ interface UserInput {
   role: Exclude<User["role"], "super-admin">;
 }
 
-const emptyInput: UserInput = { name: "", employee_id: "", role: "staff" };
+const emptyInput: UserInput = {name: "", employee_id: "", role: "staff"};
 const pageSize = 20;
 
 function isEditableRole(role: string): role is UserInput["role"] {
   return role === "admin" || role === "manager" || role === "staff";
 }
 
-export default function UsersIndex({ auth }: AuthProps) {
+export default function UsersIndex({auth}: AuthProps) {
   const [users, setUsers] = useState<User[]>([]);
   const [input, setInput] = useState<UserInput>(emptyInput);
   const [page, setPage] = useState(1);
@@ -72,7 +72,7 @@ export default function UsersIndex({ auth }: AuthProps) {
   function beginEdit(user: User) {
     if (user.role === "super-admin") return;
     setEditingId(user.id);
-    setInput({ name: user.name, employee_id: user.employee_id, role: user.role });
+    setInput({name: user.name, employee_id: user.employee_id, role: user.role});
     setError(undefined);
     setShowForm(true);
   }
@@ -102,10 +102,11 @@ export default function UsersIndex({ auth }: AuthProps) {
   }
 
   const user = auth?.user;
+  const canManageUsers = user?.role === "admin";
 
   return (
     <>
-      <Head title="Users" />
+      <Head title="Users"/>
       <AppLayout currentPath="/bo/users" user={user}>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
@@ -113,7 +114,7 @@ export default function UsersIndex({ auth }: AuthProps) {
             <h1 className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-[#172a24] sm:text-4xl">Users</h1>
             <p className="mt-2 text-sm text-[#73827b]">Manage team accounts and their access roles.</p>
           </div>
-          {!showForm && (
+          {canManageUsers && !showForm && (
             <button
               className="rounded-xl bg-[#123b32] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1c5144]"
               onClick={beginCreate}
@@ -123,6 +124,24 @@ export default function UsersIndex({ auth }: AuthProps) {
             </button>
           )}
         </div>
+
+        <nav aria-label="Back office sections" className="mt-8 flex gap-1 border-b border-[#e4ebe5]">
+          <Link
+            className="-mb-px border-b-2 border-transparent px-4 py-3 text-sm font-medium text-[#73827b] hover:text-[#123b32]"
+            href="/bo"
+          >
+            Overview
+          </Link>
+          {canManageUsers && (
+            <Link
+              aria-current="page"
+              className="-mb-px border-b-2 border-[#123b32] px-4 py-3 text-sm font-semibold text-[#123b32]"
+              href="/bo/users"
+            >
+              User Manage
+            </Link>
+          )}
+        </nav>
 
         {showForm && (
           <form
@@ -151,7 +170,7 @@ export default function UsersIndex({ auth }: AuthProps) {
                   autoComplete="name"
                   className="h-11 w-full rounded-xl border border-[#dce4de] px-3 text-sm outline-none focus:border-[#3f8062] focus:ring-4 focus:ring-[#3f8062]/10"
                   maxLength={64}
-                  onChange={(event) => setInput({ ...input, name: event.target.value })}
+                  onChange={(event) => setInput({...input, name: event.target.value})}
                   required
                   value={input.name}
                 />
@@ -162,7 +181,7 @@ export default function UsersIndex({ auth }: AuthProps) {
                   autoComplete="off"
                   className="h-11 w-full rounded-xl border border-[#dce4de] px-3 text-sm outline-none focus:border-[#3f8062] focus:ring-4 focus:ring-[#3f8062]/10"
                   maxLength={64}
-                  onChange={(event) => setInput({ ...input, employee_id: event.target.value })}
+                  onChange={(event) => setInput({...input, employee_id: event.target.value})}
                   required
                   value={input.employee_id}
                 />
@@ -172,7 +191,7 @@ export default function UsersIndex({ auth }: AuthProps) {
                 <select
                   className="h-11 w-full rounded-xl border border-[#dce4de] bg-white px-3 text-sm capitalize outline-none focus:border-[#3f8062] focus:ring-4 focus:ring-[#3f8062]/10"
                   onChange={(event) => {
-                    if (isEditableRole(event.target.value)) setInput({ ...input, role: event.target.value });
+                    if (isEditableRole(event.target.value)) setInput({...input, role: event.target.value});
                   }}
                   value={input.role}
                 >
@@ -211,7 +230,8 @@ export default function UsersIndex({ auth }: AuthProps) {
           </p>
         )}
 
-        <section className="mt-8 overflow-hidden rounded-2xl border border-[#e4ebe5] bg-white shadow-[0_6px_24px_rgba(27,55,40,0.03)]">
+        <section
+          className="mt-8 overflow-hidden rounded-2xl border border-[#e4ebe5] bg-white shadow-[0_6px_24px_rgba(27,55,40,0.03)]">
           <div className="flex items-center justify-between border-b border-[#edf1ed] px-5 py-4 sm:px-6">
             <div>
               <h2 className="font-semibold text-[#263a30]">Team accounts</h2>
@@ -229,45 +249,45 @@ export default function UsersIndex({ auth }: AuthProps) {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] text-left text-sm">
               <thead className="bg-[#f8faf8] text-xs uppercase tracking-wide text-[#849188]">
-                <tr>
-                  <th className="px-5 py-3 font-semibold sm:px-6">Name</th>
-                  <th className="px-5 py-3 font-semibold sm:px-6">Employee ID</th>
-                  <th className="px-5 py-3 font-semibold sm:px-6">Role</th>
-                  <th className="px-5 py-3 text-right font-semibold sm:px-6">Action</th>
-                </tr>
+              <tr>
+                <th className="px-5 py-3 font-semibold sm:px-6">Name</th>
+                <th className="px-5 py-3 font-semibold sm:px-6">Employee ID</th>
+                <th className="px-5 py-3 font-semibold sm:px-6">Role</th>
+                <th className="px-5 py-3 text-right font-semibold sm:px-6">Action</th>
+              </tr>
               </thead>
               <tbody className="divide-y divide-[#edf1ed]">
-                {loading ? (
-                  <tr>
-                    <td className="px-5 py-8 text-center text-[#849188]" colSpan={4}>
-                      Loading users…
+              {loading ? (
+                <tr>
+                  <td className="px-5 py-8 text-center text-[#849188]" colSpan={4}>
+                    Loading users…
+                  </td>
+                </tr>
+              ) : users.length === 0 ? (
+                <tr>
+                  <td className="px-5 py-8 text-center text-[#849188]" colSpan={4}>
+                    No users found.
+                  </td>
+                </tr>
+              ) : (
+                users.map((listedUser) => (
+                  <tr key={listedUser.id}>
+                    <td className="px-5 py-4 font-medium text-[#263a30] sm:px-6">{listedUser.name}</td>
+                    <td className="px-5 py-4 text-[#687c6e] sm:px-6">{listedUser.employee_id}</td>
+                    <td className="px-5 py-4 capitalize text-[#687c6e] sm:px-6">{listedUser.role}</td>
+                    <td className="px-5 py-4 text-right sm:px-6">
+                      <button
+                        className="font-semibold text-[#3f8062] hover:text-[#123b32] disabled:cursor-not-allowed disabled:text-[#aab5ad]"
+                        disabled={listedUser.role === "super-admin"}
+                        onClick={() => beginEdit(listedUser)}
+                        type="button"
+                      >
+                        {listedUser.role === "super-admin" ? "Protected" : "Edit"}
+                      </button>
                     </td>
                   </tr>
-                ) : users.length === 0 ? (
-                  <tr>
-                    <td className="px-5 py-8 text-center text-[#849188]" colSpan={4}>
-                      No users found.
-                    </td>
-                  </tr>
-                ) : (
-                  users.map((listedUser) => (
-                    <tr key={listedUser.id}>
-                      <td className="px-5 py-4 font-medium text-[#263a30] sm:px-6">{listedUser.name}</td>
-                      <td className="px-5 py-4 text-[#687c6e] sm:px-6">{listedUser.employee_id}</td>
-                      <td className="px-5 py-4 capitalize text-[#687c6e] sm:px-6">{listedUser.role}</td>
-                      <td className="px-5 py-4 text-right sm:px-6">
-                        <button
-                          className="font-semibold text-[#3f8062] hover:text-[#123b32] disabled:cursor-not-allowed disabled:text-[#aab5ad]"
-                          disabled={listedUser.role === "super-admin"}
-                          onClick={() => beginEdit(listedUser)}
-                          type="button"
-                        >
-                          {listedUser.role === "super-admin" ? "Protected" : "Edit"}
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ))
+              )}
               </tbody>
             </table>
           </div>

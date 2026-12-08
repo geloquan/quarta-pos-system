@@ -1,7 +1,9 @@
 use laravel::auth::Auth;
 use laravel::hash::Password;
+use laravel::inertia::Inertia;
 use laravel::prelude::*;
 
+use crate::http::handlers::web::back_office;
 use crate::models::User;
 
 #[laravel::input]
@@ -24,4 +26,17 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
       "role": user.role.as_str(),
     }
   })))
+}
+
+pub async fn web_login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<Redirect> {
+  auth.attempt(&form.employee_id, &form.password).await?;
+
+  Ok(Redirect::intended(back_office::show, ()))
+}
+
+pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
+  auth.logout().await?;
+  inertia.clear_history();
+
+  Ok(Redirect::to("/login"))
 }

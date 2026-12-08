@@ -1887,6 +1887,14 @@ export default function PointOfSale() {
                 {clock ? new Intl.DateTimeFormat("en-PH", { timeStyle: "short" }).format(clock) : "—"}
               </p>
             </div>
+            <Link
+              href="/logout"
+              method="post"
+              as="button"
+              className="rounded-lg px-3 py-2 text-sm font-medium text-[#52655a] transition hover:bg-[#f0f4f1] hover:text-[#173b32]"
+            >
+              Sign out
+            </Link>
           </div>
         </header>
 
