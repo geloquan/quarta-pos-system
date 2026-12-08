@@ -218,6 +218,8 @@ async fn service_packages_follow_billable_version_and_soft_delete_rules(app: App
     role: Role::Admin,
   })
   .await?;
+  let services = Service::factory().count(3).create().await?;
+  let service_ids = services.iter().map(|service| service.id).collect::<Vec<_>>();
 
   app
     .post("/api/billables")
@@ -227,6 +229,7 @@ async fn service_packages_follow_billable_version_and_soft_delete_rules(app: App
       "name": "Spa Bundle",
       "description": "Massage and facial",
       "price": 100.00,
+      "service_ids": service_ids,
     }))
     .await
     .assert_created();
@@ -243,6 +246,7 @@ async fn service_packages_follow_billable_version_and_soft_delete_rules(app: App
       "name": "Spa Bundle",
       "description": "Massage and facial",
       "price": 120.00,
+      "service_ids": service_ids,
     }))
     .await
     .assert_created()
@@ -254,6 +258,13 @@ async fn service_packages_follow_billable_version_and_soft_delete_rules(app: App
     .await?;
   assert_eq!(current.previous_id, Some(original.id));
   assert!(!ServicePackage::find_or_fail(original.id).await?.is_current);
+  assert_eq!(current.services().get().await?.len(), 3);
+  app
+    .get("/api/billables?type=service_package")
+    .acting_as(&admin)
+    .await
+    .assert_ok()
+    .assert_json_count_at("data.0.services", 3);
 
   app
     .delete(format!("/api/billables/{}", current.id))
@@ -265,6 +276,34 @@ async fn service_packages_follow_billable_version_and_soft_delete_rules(app: App
   let deleted = ServicePackage::find_or_fail(current.id).await?;
   assert!(deleted.deleted_at.is_some());
   assert!(!deleted.is_current);
+
+  Ok(())
+}
+
+#[laravel::test]
+async fn service_packages_require_at_least_three_services(app: Application) -> laravel::Result<()> {
+  let admin = create!(User::factory() {
+    employee_id: "BILLABLE-ADMIN-007",
+    role: Role::Admin,
+  })
+  .await?;
+  let services = Service::factory().count(2).create().await?;
+  let service_ids = services.iter().map(|service| service.id).collect::<Vec<_>>();
+
+  app
+    .post("/api/billables")
+    .acting_as(&admin)
+    .json(json!({
+      "type": "service_package",
+      "name": "Too Small Bundle",
+      "description": "Only two services",
+      "price": 100.00,
+      "service_ids": service_ids,
+    }))
+    .await
+    .assert_unprocessable();
+
+  assert_eq!(ServicePackage::query().count().await?, 0);
 
   Ok(())
 }

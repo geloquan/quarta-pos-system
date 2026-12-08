@@ -8,6 +8,7 @@ import type { PaginatedResponse } from '../../types/api';
 import type { AuthProps } from '../../types/auth';
 
 type BillableKind = 'product' | 'service' | 'service_package';
+type VatType = 'vatable' | 'exempt' | 'zero_rated';
 type BillableTab = { kind: BillableKind; label: string };
 
 interface Billable {
@@ -15,15 +16,23 @@ interface Billable {
     name: string;
     description: string | null;
     price: number | string;
-    vat_type?: string;
+    vat_type?: VatType;
     sc_pwd_eligible?: boolean;
+    services?: ServiceChoice[];
+}
+
+interface ServiceChoice {
+    id: number;
+    name: string;
+    price: number | string;
 }
 
 interface BillableForm {
     name: string;
     description: string;
     price: string;
-    vat_type: string;
+    service_ids: number[];
+    vat_type: VatType;
     sc_pwd_eligible: boolean;
 }
 
@@ -37,6 +46,7 @@ const EMPTY_FORM: BillableForm = {
     name: '',
     description: '',
     price: '',
+    service_ids: [],
     vat_type: 'vatable',
     sc_pwd_eligible: false,
 };
@@ -62,6 +72,9 @@ export default function BillablesPage({ auth }: AuthProps) {
     const [editing, setEditing] = useState<Billable>();
     const [form, setForm] = useState<BillableForm>(EMPTY_FORM);
     const [saving, setSaving] = useState(false);
+    const [availableServices, setAvailableServices] = useState<ServiceChoice[]>([]);
+    const [servicesLoading, setServicesLoading] = useState(false);
+    const [servicesError, setServicesError] = useState<string>();
     const [formError, setFormError] = useState<string>();
     const [deleting, setDeleting] = useState<Billable>();
     const [forceDelete, setForceDelete] = useState(false);
@@ -103,6 +116,38 @@ export default function BillablesPage({ auth }: AuthProps) {
         return () => controller.abort();
     }, [kind, page, debouncedSearch, reloadKey]);
 
+    useEffect(() => {
+        if (!dialogOpen || kind !== 'service_package') return;
+
+        const controller = new AbortController();
+        async function loadServices() {
+            setServicesLoading(true);
+            setServicesError(undefined);
+            try {
+                const services: ServiceChoice[] = [];
+                let currentPage = 1;
+                let lastPage = 1;
+                do {
+                    const response = await api.get<PaginatedResponse<ServiceChoice>>(
+                        `/billables?type=service&page=${currentPage}&per_page=100`,
+                        controller.signal,
+                    );
+                    services.push(...response.data);
+                    lastPage = response.last_page;
+                    currentPage += 1;
+                } while (currentPage <= lastPage && !controller.signal.aborted);
+                if (!controller.signal.aborted) setAvailableServices(services);
+            } catch (requestError: unknown) {
+                if (!controller.signal.aborted) setServicesError(getErrorMessage(requestError));
+            } finally {
+                if (!controller.signal.aborted) setServicesLoading(false);
+            }
+        }
+
+        void loadServices();
+        return () => controller.abort();
+    }, [dialogOpen, kind]);
+
     function changeKind(nextKind: BillableKind) {
         setKind(nextKind);
         setPage(1);
@@ -121,6 +166,7 @@ export default function BillablesPage({ auth }: AuthProps) {
             name: billable.name,
             description: billable.description ?? '',
             price: String(billable.price),
+            service_ids: billable.services?.map((service) => service.id) ?? [],
             vat_type: billable.vat_type ?? 'vatable',
             sc_pwd_eligible: billable.sc_pwd_eligible ?? false,
         });
@@ -143,7 +189,8 @@ export default function BillablesPage({ auth }: AuthProps) {
             name: form.name.trim(),
             description: kind === 'product' ? form.description.trim() || null : form.description.trim(),
             price,
-            ...(kind === 'product' ? { vat_type: form.vat_type.trim(), sc_pwd_eligible: form.sc_pwd_eligible } : {}),
+            ...(kind === 'service_package' ? { service_ids: form.service_ids } : {}),
+            ...(kind === 'product' ? { vat_type: form.vat_type, sc_pwd_eligible: form.sc_pwd_eligible } : {}),
         };
 
         try {
@@ -178,6 +225,9 @@ export default function BillablesPage({ auth }: AuthProps) {
     }
 
     const currentLabel = TABS.find((tab) => tab.kind === kind)?.label ?? 'Billables';
+    const serviceOptions = Array.from(
+        new Map([...availableServices, ...(editing?.services ?? [])].map((service) => [service.id, service])).values(),
+    );
 
     return (
         <>
@@ -423,18 +473,68 @@ export default function BillablesPage({ auth }: AuthProps) {
                             value={form.price}
                         />
                     </label>
+                    {kind === 'service_package' && (
+                        <fieldset className="space-y-2">
+                            <legend className="text-sm font-medium text-[#52665a]">
+                                Included services ({form.service_ids.length} selected)
+                            </legend>
+                            <p className="text-xs text-[#849188]">Select at least three services for this package.</p>
+                            {servicesLoading ? (
+                                <p className="text-sm text-[#849188]">Loading services...</p>
+                            ) : servicesError ? (
+                                <p role="alert" className="text-sm text-red-700">
+                                    {servicesError}
+                                </p>
+                            ) : serviceOptions.length === 0 ? (
+                                <p className="text-sm text-[#849188]">No services are available to add.</p>
+                            ) : (
+                                <div className="max-h-48 space-y-2 overflow-y-auto rounded-xl border border-[#dce4de] p-3">
+                                    {serviceOptions.map((service) => (
+                                        <label
+                                            key={service.id}
+                                            className="flex items-center justify-between gap-3 text-sm text-[#52665a]"
+                                        >
+                                            <span className="flex items-center gap-2">
+                                                <input
+                                                    checked={form.service_ids.includes(service.id)}
+                                                    onChange={(event) =>
+                                                        setForm((value) => ({
+                                                            ...value,
+                                                            service_ids: event.target.checked
+                                                                ? [...value.service_ids, service.id]
+                                                                : value.service_ids.filter((id) => id !== service.id),
+                                                        }))
+                                                    }
+                                                    type="checkbox"
+                                                />
+                                                {service.name}
+                                            </span>
+                                            <span className="tabular-nums">₱{Number(service.price).toFixed(2)}</span>
+                                        </label>
+                                    ))}
+                                </div>
+                            )}
+                        </fieldset>
+                    )}
                     {kind === 'product' && (
                         <>
                             <label className="block text-sm font-medium text-[#52665a]">
                                 VAT type
-                                <input
+                                <select
                                     className="mt-1.5 w-full rounded-xl border border-[#dce4de] px-3 py-2.5 text-[#263a30] outline-none focus:border-[#6c8b73] focus:ring-2 focus:ring-[#6c8b73]/20"
-                                    onChange={(event) =>
-                                        setForm((value) => ({ ...value, vat_type: event.target.value }))
-                                    }
+                                    onChange={(event) => {
+                                        const vatType = event.target.value;
+                                        if (vatType === 'vatable' || vatType === 'exempt' || vatType === 'zero_rated') {
+                                            setForm((value) => ({ ...value, vat_type: vatType }));
+                                        }
+                                    }}
                                     required
                                     value={form.vat_type}
-                                />
+                                >
+                                    <option value="vatable">Vatable</option>
+                                    <option value="exempt">Exempt</option>
+                                    <option value="zero_rated">Zero-rated</option>
+                                </select>
                             </label>
                             <label className="flex items-center gap-2 text-sm text-[#52665a]">
                                 <input
@@ -464,7 +564,7 @@ export default function BillablesPage({ auth }: AuthProps) {
                         </button>
                         <button
                             className="rounded-lg bg-[#123b32] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-                            disabled={saving}
+                            disabled={saving || (kind === 'service_package' && form.service_ids.length < 3)}
                             type="submit"
                         >
                             {saving ? 'Saving...' : editing ? 'Save changes' : 'Create'}

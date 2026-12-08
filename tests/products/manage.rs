@@ -1,5 +1,5 @@
 use app::models::{Product, Role, User};
-use laravel::model::create;
+use laravel::model::{create, update as model_update};
 use laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -91,6 +91,40 @@ async fn crud_product_operation(app: Application) -> laravel::Result<()> {
     .await
     .assert_ok();
   assert!(Product::find_or_fail(product.id).await?.deleted_at.is_some());
+
+  Ok(())
+}
+
+#[laravel::test]
+async fn product_vat_type_must_be_a_supported_enum_value(app: Application) -> laravel::Result<()> {
+  let admin = create!(User::factory() {
+    employee_id: "PRODUCT-ADMIN-003",
+    role: Role::Admin,
+  })
+  .await?;
+
+  app
+    .post("/api/billables")
+    .acting_as(&admin)
+    .json(json!({
+      "type": "product",
+      "name": "Invalid VAT product",
+      "price": 12.50,
+      "description": "Invalid VAT type",
+      "vat_type": "not-a-vat-type",
+      "sc_pwd_eligible": false,
+    }))
+    .await
+    .assert_unprocessable();
+
+  assert_eq!(Product::query().count().await?, 0);
+
+  let product = create!(Product::factory() {}).await?;
+  let invalid_update = model_update!(Product::query().filter(Product::id.eq(product.id)) {
+    vat_type: "not-a-vat-type",
+  })
+  .await;
+  assert!(invalid_update.is_err());
 
   Ok(())
 }

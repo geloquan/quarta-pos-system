@@ -57,6 +57,7 @@ pub async fn index(Query(filters): Query<BillableFilters>) -> laravel::Result<Js
     BillableKind::ServicePackage => {
       let records = ServicePackage::query()
         .filter(ServicePackage::is_current.eq(true) & ServicePackage::deleted_at.is_null())
+        .with(ServicePackage::services)
         .filter(
           filters
             .search
@@ -106,6 +107,8 @@ pub struct SaveBillable {
   pub description: Option<String>,
   #[validate(required, min_value(0))]
   pub price: Decimal,
+  #[validate(each(exists(Service::id)))]
+  pub service_ids: Option<Vec<i64>>,
   pub vat_type: Option<String>,
   pub sc_pwd_eligible: Option<bool>,
 }
@@ -118,11 +121,19 @@ impl ValidatesRequest for SaveBillable {
   async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
     match self.kind {
       BillableKind::Service | BillableKind::ServicePackage => {
-        Ok(rules.field("description", [Rule::required(), Rule::max_length(255)]))
+        let rules = rules.field("description", [Rule::required(), Rule::max_length(255)]);
+        if matches!(self.kind, BillableKind::ServicePackage) {
+          Ok(rules.field("service_ids", [Rule::required(), Rule::min_items(3), Rule::distinct()]))
+        } else {
+          Ok(rules)
+        }
       }
       BillableKind::Product => Ok(
         rules
-          .field("vat_type", [Rule::required()])
+          .field(
+            "vat_type",
+            [Rule::required(), Rule::one_of(["vatable", "exempt", "zero_rated"])],
+          )
           .field("sc_pwd_eligible", [Rule::required()]),
       ),
     }
@@ -291,18 +302,23 @@ async fn create_service(input: SaveBillable, user: &User) -> laravel::Result<ser
 }
 
 async fn create_service_package(input: SaveBillable, user: &User) -> laravel::Result<serde_json::Value> {
-  let service_package = create!(ServicePackage {
-    name: input.name,
-    description: required(input.description, "description")?,
-    price: input.price,
-    created_by: user.id,
-    updated_by: user.id,
-    previous_id: None,
-    is_current: true,
-  })
-  .await?;
+  transaction(async move |_| {
+    let service_ids = required(input.service_ids, "service_ids")?;
+    let service_package = create!(ServicePackage {
+      name: input.name,
+      description: required(input.description, "description")?,
+      price: input.price,
+      created_by: user.id,
+      updated_by: user.id,
+      previous_id: None,
+      is_current: true,
+    })
+    .await?;
+    service_package.services().attach(&service_ids).await?;
 
-  serialize(service_package)
+    serialize(service_package)
+  })
+  .await
 }
 
 async fn create_product(input: SaveBillable, user: &User) -> laravel::Result<serde_json::Value> {
@@ -355,6 +371,7 @@ async fn update_service(id: i64, input: SaveBillable, user: User) -> laravel::Re
 
 async fn update_service_package(id: i64, input: SaveBillable, user: User) -> laravel::Result<serde_json::Value> {
   transaction(async move |_| {
+    let service_ids = required(input.service_ids, "service_ids")?;
     let existing = ServicePackage::query()
       .filter(ServicePackage::id.eq(id) & ServicePackage::is_current.eq(true) & ServicePackage::deleted_at.is_null())
       .lock_for_update()
@@ -370,6 +387,7 @@ async fn update_service_package(id: i64, input: SaveBillable, user: User) -> lar
       is_current: true,
     })
     .await?;
+    service_package.services().attach(&service_ids).await?;
     model_update!(ServicePackage::query().filter(ServicePackage::id.eq(existing.id)) {
       is_current: false,
     })
