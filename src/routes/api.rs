@@ -4,7 +4,8 @@ use laravel::prelude::*;
 use laravel::session::StartSession;
 use serde_json::json;
 
-use crate::http::handlers::{authentication, services};
+use crate::http::handlers::api::{services, staffs};
+use crate::http::handlers::authentication;
 
 pub fn routes(route: &mut Router) {
   route
@@ -17,6 +18,10 @@ pub fn routes(route: &mut Router) {
       route.get("/services", services::index);
       route.post("/services", services::store);
       route.patch("/services/{id}", services::update);
+
+      route.get("/staffs", staffs::index);
+      route.post("/staffs", async || Json(json!({ "staffs": [] })));
+      route.patch("/staffs/{id}", async || Json(json!({ "staffs": [] })));
 
       route.get("/products", async || Json(json!({ "products": [] })));
       route.post("/products", async || Json(json!({ "products": [] })));

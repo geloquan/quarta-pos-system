@@ -59,7 +59,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
   tx.schema()
     .create("staffs", |table| {
       table.id();
-      table.big_integer("user_id");
+      table.string("name");
+      table.big_integer("user_id").nullable();
       table.foreign("user_id").references("users", "id");
       table.big_integer("created_by");
       table.big_integer("updated_by");

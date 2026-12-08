@@ -39,6 +39,18 @@ interface CustomerResponse {
   data?: Customer[];
 }
 
+interface Staff {
+  id: number;
+  name: string;
+}
+
+/** Laravel paginator: the staff list is in `data`. */
+interface StaffResponse {
+  data: Staff[];
+  current_page: number;
+  last_page: number;
+}
+
 interface Adjustment {
   direction: "discount" | "surcharge";
   amount: number;
@@ -1197,38 +1209,49 @@ function ActionGrid({ actions, hotkeysEnabled }: { actions: ActionTileConfig[]; 
 
 function AddItemModal({
   item,
+  staffs,
+  staffLoading,
+  staffError,
   onClose,
   onConfirm,
 }: {
   item: CatalogItem;
+  staffs: Staff[];
+  staffLoading: boolean;
+  staffError?: string;
   onClose: () => void;
   onConfirm: (staff: string) => void;
 }) {
-  const [staff, setStaff] = useState("");
+  const [staffId, setStaffId] = useState<number>();
   const [error, setError] = useState("");
-  const staffInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const previousFocus = document.activeElement;
-    staffInputRef.current?.focus();
     return () => {
       if (previousFocus instanceof HTMLElement) previousFocus.focus();
     };
   }, []);
 
+  function choose(id: number) {
+    setStaffId(id);
+    setError("");
+  }
+
   function submit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
-    const assignedStaff = staff.trim();
-    if (!assignedStaff) {
-      setError("Enter the staff member’s name or employee ID.");
-      staffInputRef.current?.focus();
+    const chosen = staffs.find((staff) => staff.id === staffId);
+    if (!chosen) {
+      setError("Choose a staff member from the list.");
       return;
     }
 
-    onConfirm(assignedStaff);
+    onConfirm(chosen.name);
   }
 
-  useHotkeys([{ keys: "F8", onTrigger: () => submit() }]);
+  useHotkeys([
+    { keys: "F8", onTrigger: () => submit() },
+    ...staffs.slice(0, 9).map((staff, index) => ({ keys: `Alt+${index + 1}`, onTrigger: () => choose(staff.id) })),
+  ]);
 
   return (
     <Modal
@@ -1262,32 +1285,58 @@ function AddItemModal({
           <p className="mt-1 text-base font-semibold text-[#29382f]">{item.name}</p>
           <p className="mt-2 text-sm font-bold tabular-nums text-[#315b45]">{formatPrice(priceOf(item))}</p>
         </div>
-        <label className="mt-5 block text-sm font-semibold text-[#35483d]" htmlFor="item-staff">
+        <h3 className="mt-5 text-sm font-semibold text-[#35483d]" id="item-staff-label">
           Staff member
-        </label>
-        <input
-          ref={staffInputRef}
+        </h3>
+        <div
           aria-describedby={error ? "item-staff-error" : "item-staff-hint"}
-          aria-invalid={Boolean(error)}
-          autoComplete="off"
-          className={`${fieldClass} mt-2`}
-          id="item-staff"
-          onChange={(event) => {
-            setStaff(event.target.value);
-            if (error) setError("");
-          }}
-          placeholder="Enter staff name or employee ID"
-          required
-          type="text"
-          value={staff}
-        />
+          aria-labelledby="item-staff-label"
+          className="mt-2 max-h-64 space-y-2 overflow-y-auto"
+          role="group"
+        >
+          {staffLoading ? (
+            <div className="h-14 animate-pulse rounded-xl bg-[#edf1ed]" />
+          ) : staffError ? (
+            <p className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">
+              {staffError}
+            </p>
+          ) : staffs.length === 0 ? (
+            <p className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">No staff members available.</p>
+          ) : (
+            staffs.map((staff, index) => {
+              const selected = staff.id === staffId;
+              return (
+                <button
+                  key={staff.id}
+                  aria-keyshortcuts={index < 9 ? ariaKeyShortcuts(`Alt+${index + 1}`) : undefined}
+                  aria-pressed={selected}
+                  className={`flex min-h-14 w-full items-center gap-3 rounded-xl border-2 px-4 text-left transition ${focusRing} ${
+                    selected
+                      ? "border-[#38734e] bg-[#e8f0e6]"
+                      : "border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]"
+                  }`}
+                  onClick={() => choose(staff.id)}
+                  type="button"
+                >
+                  {index < 9 && <KeyTag value={`Alt+${index + 1}`} />}
+                  <span className="min-w-0 flex-1 truncate font-semibold text-[#29382f]">{staff.name}</span>
+                  {selected && (
+                    <span aria-hidden="true" className="font-black text-[#38734e]">
+                      ✓
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
         {error ? (
           <p className="mt-2 text-sm font-medium text-[#8f2a1f]" id="item-staff-error" role="alert">
             {error}
           </p>
         ) : (
           <p className="mt-2 text-xs leading-5 text-[#849188]" id="item-staff-hint">
-            This assignment is kept with the item in this sale.
+            Pick who performed or sold this item. It is kept with the item in this sale.
           </p>
         )}
       </form>
@@ -1363,6 +1412,9 @@ export default function PointOfSale() {
   const [clock, setClock] = useState<Date>();
   const [customer, setCustomer] = useState<Customer>();
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [staffs, setStaffs] = useState<Staff[]>([]);
+  const [staffLoading, setStaffLoading] = useState(true);
+  const [staffError, setStaffError] = useState<string>();
   const [held, setHeld] = useState<HeldOrder[]>([]);
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [storageReady, setStorageReady] = useState(false);
@@ -1482,6 +1534,24 @@ export default function PointOfSale() {
       .get<CustomerResponse>("/customers", controller.signal)
       .then((response) => setCustomers(response.customers ?? response.data ?? []))
       .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  // Staff come from the paginated /staffs endpoint; the list is in `data`.
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .get<StaffResponse>("/staffs?per_page=100", controller.signal)
+      .then((response) => {
+        setStaffs([...response.data].sort((a, b) => a.name.localeCompare(b.name)));
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setStaffError(error instanceof ApiError ? error.message : "Unable to load staff.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setStaffLoading(false);
+      });
     return () => controller.abort();
   }, []);
 
@@ -2165,6 +2235,9 @@ export default function PointOfSale() {
       {pendingItem && (
         <AddItemModal
           item={pendingItem}
+          staffs={staffs}
+          staffLoading={staffLoading}
+          staffError={staffError}
           onClose={() => setPendingItem(undefined)}
           onConfirm={(staff) => confirmAddItem(pendingItem, staff)}
         />

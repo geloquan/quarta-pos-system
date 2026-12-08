@@ -1,9 +1,10 @@
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::model::{create, factory, model, Faker, HasMany, IntoCreate};
 use laravel::prelude::Enum;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use crate::models::Staff;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "kebab-case")]
@@ -30,6 +31,13 @@ pub struct User {
   pub deleted_at: Option<Timestamp>,
   pub created_at: Timestamp,
   pub updated_at: Timestamp,
+
+  #[has_many(foreign_key = "user_id")]
+  pub staffs: HasMany<Staff>,
+  #[has_many(foreign_key = "user_id")]
+  pub created_staffs: HasMany<Staff>,
+  #[has_many(foreign_key = "user_id")]
+  pub updated_staffs: HasMany<Staff>,
 }
 
 #[factory(User)]
