@@ -1,29 +1,28 @@
-import {Head, Link} from "@inertiajs/react";
-import {type FormEvent, useEffect, useState} from "react";
+import {Head, Link} from '@inertiajs/react';
+import {type FormEvent, useEffect, useState} from 'react';
 
-import {api, ApiError} from "../../api/client";
-import AppLayout from "../../layouts/AppLayout";
-import type {PaginatedResponse} from "../../types/api";
-import type {AuthProps} from "../../types/auth";
+import {api, ApiError} from '../../api/client';
+import AppLayout from '../../layouts/AppLayout';
+import type {PaginatedResponse} from '../../types/api';
+import type {AuthProps} from '../../types/auth';
 
 interface User {
   id: number;
   name: string;
   employee_id: string;
-  role: "super-admin" | "admin" | "manager" | "staff";
+  role: 'super-admin' | 'admin' | 'manager' | 'staff';
 }
 
 interface UserInput {
   name: string;
-  employee_id: string;
-  role: Exclude<User["role"], "super-admin">;
+  role: Exclude<User['role'], 'super-admin'>;
 }
 
-const emptyInput: UserInput = {name: "", employee_id: "", role: "staff"};
+const emptyInput: UserInput = {name: '', role: 'staff'};
 const pageSize = 20;
 
-function isEditableRole(role: string): role is UserInput["role"] {
-  return role === "admin" || role === "manager" || role === "staff";
+function isEditableRole(role: string): role is UserInput['role'] {
+  return role === 'admin' || role === 'manager' || role === 'staff';
 }
 
 export default function UsersIndex({auth}: AuthProps) {
@@ -44,8 +43,7 @@ export default function UsersIndex({auth}: AuthProps) {
     setLoading(true);
     setError(undefined);
 
-    api
-      .get<PaginatedResponse<User>>(`/users?page=${page}&per_page=${pageSize}`, controller.signal)
+    api.get<PaginatedResponse<User>>(`/users?page=${page}&per_page=${pageSize}`, controller.signal)
       .then((response) => {
         setUsers(response.data);
         setLastPage(response.last_page);
@@ -53,7 +51,7 @@ export default function UsersIndex({auth}: AuthProps) {
       })
       .catch((requestError: unknown) => {
         if (controller.signal.aborted) return;
-        setError(requestError instanceof ApiError ? requestError.message : "Unable to load users.");
+        setError(requestError instanceof ApiError ? requestError.message : 'Unable to load users.');
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -70,9 +68,9 @@ export default function UsersIndex({auth}: AuthProps) {
   }
 
   function beginEdit(user: User) {
-    if (user.role === "super-admin") return;
+    if (user.role === 'super-admin') return;
     setEditingId(user.id);
-    setInput({name: user.name, employee_id: user.employee_id, role: user.role});
+    setInput({name: user.name, role: user.role});
     setError(undefined);
     setShowForm(true);
   }
@@ -84,7 +82,7 @@ export default function UsersIndex({auth}: AuthProps) {
 
     try {
       if (editingId === undefined) {
-        await api.post<User>("/users", input);
+        await api.post<User>('/users', input);
       } else {
         await api.patch<User>(`/users/${editingId}`, input);
       }
@@ -95,14 +93,15 @@ export default function UsersIndex({auth}: AuthProps) {
       setPage(1);
       setRefresh((value) => value + 1);
     } catch (requestError) {
-      setError(requestError instanceof ApiError ? requestError.message : "Unable to save this user.");
+      setError(requestError instanceof ApiError ? requestError.message : 'Unable to save this user.');
     } finally {
       setSubmitting(false);
     }
   }
 
   const user = auth?.user;
-  const canManageUsers = user?.role === "admin";
+  const canManageUsers = user?.role === 'admin' || user?.role === 'super-admin';
+  const editingUser = users.find((listedUser) => listedUser.id === editingId);
 
   return (
     <>
@@ -111,7 +110,9 @@ export default function UsersIndex({auth}: AuthProps) {
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="text-sm font-medium text-[#6c8b73]">BACK OFFICE</p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-[#172a24] sm:text-4xl">Users</h1>
+            <h1 className="mt-2 text-3xl font-semibold tracking-[-0.04em] text-[#172a24] sm:text-4xl">
+              Users
+            </h1>
             <p className="mt-2 text-sm text-[#73827b]">Manage team accounts and their access roles.</p>
           </div>
           {canManageUsers && !showForm && (
@@ -151,9 +152,11 @@ export default function UsersIndex({auth}: AuthProps) {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="font-semibold text-[#263a30]">
-                  {editingId === undefined ? "Create user" : "Edit user"}
+                  {editingId === undefined ? 'Create user' : 'Edit user'}
                 </h2>
-                <p className="mt-1 text-xs text-[#8a968e]">Enter the account details and choose an access role.</p>
+                <p className="mt-1 text-xs text-[#8a968e]">
+                  Enter the account details and choose an access role.
+                </p>
               </div>
               <button
                 className="text-sm font-medium text-[#687c6e] hover:text-[#20372b]"
@@ -163,7 +166,7 @@ export default function UsersIndex({auth}: AuthProps) {
                 Cancel
               </button>
             </div>
-            <div className="mt-5 grid gap-4 sm:grid-cols-3">
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-2 block text-sm font-medium text-[#31443b]">Name</span>
                 <input
@@ -175,23 +178,20 @@ export default function UsersIndex({auth}: AuthProps) {
                   value={input.name}
                 />
               </label>
-              <label className="block">
+              <div>
                 <span className="mb-2 block text-sm font-medium text-[#31443b]">Employee ID</span>
-                <input
-                  autoComplete="off"
-                  className="h-11 w-full rounded-xl border border-[#dce4de] px-3 text-sm outline-none focus:border-[#3f8062] focus:ring-4 focus:ring-[#3f8062]/10"
-                  maxLength={64}
-                  onChange={(event) => setInput({...input, employee_id: event.target.value})}
-                  required
-                  value={input.employee_id}
-                />
-              </label>
+                <p
+                  className="flex h-11 items-center rounded-xl border border-[#dce4de] bg-[#f8faf8] px-3 text-sm text-[#687c6e]">
+                  {editingUser?.employee_id ?? 'Assigned automatically (0000, 0001, …)'}
+                </p>
+              </div>
               <label className="block">
                 <span className="mb-2 block text-sm font-medium text-[#31443b]">Role</span>
                 <select
                   className="h-11 w-full rounded-xl border border-[#dce4de] bg-white px-3 text-sm capitalize outline-none focus:border-[#3f8062] focus:ring-4 focus:ring-[#3f8062]/10"
                   onChange={(event) => {
-                    if (isEditableRole(event.target.value)) setInput({...input, role: event.target.value});
+                    if (isEditableRole(event.target.value))
+                      setInput({...input, role: event.target.value});
                   }}
                   value={input.role}
                 >
@@ -215,7 +215,7 @@ export default function UsersIndex({auth}: AuthProps) {
                 disabled={submitting}
                 type="submit"
               >
-                {submitting ? "Saving…" : editingId === undefined ? "Create user" : "Save changes"}
+                {submitting ? 'Saving…' : editingId === undefined ? 'Create user' : 'Save changes'}
               </button>
             </div>
           </form>
@@ -272,17 +272,23 @@ export default function UsersIndex({auth}: AuthProps) {
               ) : (
                 users.map((listedUser) => (
                   <tr key={listedUser.id}>
-                    <td className="px-5 py-4 font-medium text-[#263a30] sm:px-6">{listedUser.name}</td>
-                    <td className="px-5 py-4 text-[#687c6e] sm:px-6">{listedUser.employee_id}</td>
-                    <td className="px-5 py-4 capitalize text-[#687c6e] sm:px-6">{listedUser.role}</td>
+                    <td className="px-5 py-4 font-medium text-[#263a30] sm:px-6">
+                      {listedUser.name}
+                    </td>
+                    <td className="px-5 py-4 text-[#687c6e] sm:px-6">
+                      {listedUser.employee_id}
+                    </td>
+                    <td className="px-5 py-4 capitalize text-[#687c6e] sm:px-6">
+                      {listedUser.role}
+                    </td>
                     <td className="px-5 py-4 text-right sm:px-6">
                       <button
                         className="font-semibold text-[#3f8062] hover:text-[#123b32] disabled:cursor-not-allowed disabled:text-[#aab5ad]"
-                        disabled={listedUser.role === "super-admin"}
+                        disabled={listedUser.role === 'super-admin'}
                         onClick={() => beginEdit(listedUser)}
                         type="button"
                       >
-                        {listedUser.role === "super-admin" ? "Protected" : "Edit"}
+                        {listedUser.role === 'super-admin' ? 'Protected' : 'Edit'}
                       </button>
                     </td>
                   </tr>

@@ -22,3 +22,4 @@ pub async fn index(Query(filters): Query<StaffFilters>) -> laravel::Result<Json<
 
   Ok(Json(staffs))
 }
+

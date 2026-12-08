@@ -1,5 +1,5 @@
 use crate::models::{Role, User};
-use laravel::db::transaction;
+use laravel::db::{self, transaction};
 use laravel::http::Created;
 use laravel::model::{create, update as model_update};
 use laravel::pagination::Paginator;
@@ -38,8 +38,6 @@ pub async fn index(
 pub struct NewUser {
   #[validate(required, max_length(64))]
   pub name: String,
-  #[validate(required, max_length(64))]
-  pub employee_id: String,
   #[validate(required)]
   pub role: Role,
 }
@@ -58,13 +56,23 @@ pub async fn store(
     return Err(laravel::Error::msg("Invalid role"));
   }
 
-  let user = create!(User {
-    name: input.name,
-    employee_id: input.employee_id,
-    role: role,
-    password: "password",
-    created_by: user.id,
-    updated_by: user.id,
+  let user = transaction(async move |_| {
+    let employee_id_number =
+      db::query!("UPDATE employee_id_counters SET next_value = next_value + 1 WHERE id = 1 RETURNING next_value")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Employee ID counter is missing"))?;
+    let employee_id = format!("{employee_id_number:04}");
+
+    create!(User {
+      name: input.name,
+      employee_id,
+      role,
+      password: "password",
+      created_by: user.id,
+      updated_by: user.id,
+    })
+    .await
   })
   .await?;
 
@@ -76,8 +84,6 @@ pub async fn store(
 pub struct UpdateUser {
   #[validate(required, max_length(64))]
   pub name: String,
-  #[validate(required, max_length(64))]
-  pub employee_id: String,
   #[validate(required)]
   pub role: Role,
 }
@@ -110,7 +116,6 @@ pub async fn update(
       User::id.eq(user.id)
     ) {
       name: input.name,
-      employee_id: input.employee_id,
       role: role,
       updated_by: current_user.id,
     })
