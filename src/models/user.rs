@@ -1,6 +1,6 @@
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
-use laravel::model::{create, factory, model, Faker, HasMany, IntoCreate};
+use laravel::model::{create, factory, model, Faker, HasMany, IntoCreate, BelongsTo};
 use laravel::prelude::Enum;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,23 @@ pub enum Role {
   Admin,
   Manager,
   Staff,
+}
+impl Role {
+  pub const ALL: [Role; 4] = [Role::SuperAdmin, Role::Admin, Role::Manager, Role::Staff];
+
+  pub const VARIANTS: &'static [&'static str] = &["super-admin", "admin", "manager", "staff"];
+
+  pub const fn as_str(&self) -> &'static str {
+    match self {
+      Role::SuperAdmin => "super-admin",
+      Role::Admin => "admin",
+      Role::Manager => "manager",
+      Role::Staff => "staff",
+    }
+  }
+  pub fn parse(value: &str) -> Option<Role> {
+    Role::ALL.into_iter().find(|role| role.as_str() == value)
+  }
 }
 
 #[model]
@@ -29,8 +46,20 @@ pub struct User {
   #[serde(skip)]
   pub remember_token: Option<RememberToken>,
   pub deleted_at: Option<Timestamp>,
+
+  pub created_by: Option<i64>,
+  pub updated_by: Option<i64>,
+  pub deleted_by: Option<i64>,
+
   pub created_at: Timestamp,
   pub updated_at: Timestamp,
+
+  #[belongs_to(foreign_key = "created_by")]
+  pub creator: BelongsTo<Option<User>>,
+  #[belongs_to(foreign_key = "updated_by")]
+  pub updater: BelongsTo<Option<User>>,
+  #[belongs_to(foreign_key = "deleted_by")]
+  pub deleter: BelongsTo<Option<User>>,
 
   #[has_many(foreign_key = "user_id")]
   pub staffs: HasMany<Staff>,
