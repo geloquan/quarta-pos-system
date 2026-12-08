@@ -16,9 +16,10 @@ interface User {
 interface UserInput {
   name: string;
   role: Exclude<User['role'], 'super-admin'>;
+  create_staff_profile: boolean;
 }
 
-const emptyInput: UserInput = {name: '', role: 'staff'};
+const emptyInput: UserInput = {name: '', role: 'staff', create_staff_profile: false};
 const pageSize = 20;
 
 function isEditableRole(role: string): role is UserInput['role'] {
@@ -32,6 +33,8 @@ export default function UsersIndex({auth}: AuthProps) {
   const [lastPage, setLastPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [editingId, setEditingId] = useState<number>();
+  const [deletingUser, setDeletingUser] = useState<User>();
+  const [deleteAssociatedStaff, setDeleteAssociatedStaff] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -70,7 +73,7 @@ export default function UsersIndex({auth}: AuthProps) {
   function beginEdit(user: User) {
     if (user.role === 'super-admin') return;
     setEditingId(user.id);
-    setInput({name: user.name, role: user.role});
+    setInput({name: user.name, role: user.role, create_staff_profile: false});
     setError(undefined);
     setShowForm(true);
   }
@@ -82,9 +85,12 @@ export default function UsersIndex({auth}: AuthProps) {
 
     try {
       if (editingId === undefined) {
-        await api.post<User>('/users', input);
+        const payload = input.role === 'staff'
+          ? input
+          : {name: input.name, role: input.role};
+        await api.post<User>('/users', payload);
       } else {
-        await api.patch<User>(`/users/${editingId}`, input);
+        await api.patch<User>(`/users/${editingId}`, {name: input.name, role: input.role});
       }
 
       setShowForm(false);
@@ -94,6 +100,26 @@ export default function UsersIndex({auth}: AuthProps) {
       setRefresh((value) => value + 1);
     } catch (requestError) {
       setError(requestError instanceof ApiError ? requestError.message : 'Unable to save this user.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function removeUser() {
+    if (!deletingUser) return;
+    setSubmitting(true);
+    setError(undefined);
+
+    try {
+      await api.delete(`/users/${deletingUser.id}`, {
+        delete_associated_staff: deleteAssociatedStaff,
+      });
+      setDeletingUser(undefined);
+      setDeleteAssociatedStaff(false);
+      setPage(1);
+      setRefresh((value) => value + 1);
+    } catch (requestError) {
+      setError(requestError instanceof ApiError ? requestError.message : 'Unable to delete this user.');
     } finally {
       setSubmitting(false);
     }
@@ -133,6 +159,14 @@ export default function UsersIndex({auth}: AuthProps) {
           >
             Overview
           </Link>
+          {canManageUsers && (
+            <Link
+              className="-mb-px border-b-2 border-transparent px-4 py-3 text-sm font-medium text-[#73827b] hover:text-[#123b32]"
+              href="/bo/staffs"
+            >
+              Staff Manage
+            </Link>
+          )}
           {canManageUsers && (
             <Link
               aria-current="page"
@@ -191,7 +225,11 @@ export default function UsersIndex({auth}: AuthProps) {
                   className="h-11 w-full rounded-xl border border-[#dce4de] bg-white px-3 text-sm capitalize outline-none focus:border-[#3f8062] focus:ring-4 focus:ring-[#3f8062]/10"
                   onChange={(event) => {
                     if (isEditableRole(event.target.value))
-                      setInput({...input, role: event.target.value});
+                      setInput({
+                        ...input,
+                        role: event.target.value,
+                        create_staff_profile: event.target.value === 'staff' && input.create_staff_profile,
+                      });
                   }}
                   value={input.role}
                 >
@@ -201,6 +239,22 @@ export default function UsersIndex({auth}: AuthProps) {
                 </select>
               </label>
             </div>
+            {editingId === undefined && input.role === 'staff' && (
+              <label className="mt-4 flex items-start gap-3 rounded-xl bg-[#f8faf8] p-4 text-sm">
+                <input
+                  checked={input.create_staff_profile}
+                  className="mt-0.5 size-4 accent-[#123b32]"
+                  onChange={(event) => setInput({...input, create_staff_profile: event.target.checked})}
+                  type="checkbox"
+                />
+                <span>
+                  <span className="block font-medium text-[#31443b]">Also create a staff profile</span>
+                  <span className="mt-1 block text-xs text-[#73827b]">
+                    This user will be linked to a staff profile for POS services.
+                  </span>
+                </span>
+              </label>
+            )}
             {error && (
               <p
                 className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
@@ -228,6 +282,47 @@ export default function UsersIndex({auth}: AuthProps) {
           >
             {error}
           </p>
+        )}
+
+        {deletingUser && (
+          <div className="mt-6 rounded-2xl border border-red-200 bg-white p-5 sm:p-6">
+            <h2 className="font-semibold text-[#263a30]">Delete {deletingUser.name}?</h2>
+            <p className="mt-1 text-sm text-[#73827b]">
+              The user account will be soft-deleted and prevented from signing in.
+            </p>
+            <label className="mt-4 flex items-start gap-3 rounded-xl bg-[#f8faf8] p-4 text-sm">
+              <input
+                checked={deleteAssociatedStaff}
+                className="mt-0.5 size-4 accent-[#123b32]"
+                onChange={(event) => setDeleteAssociatedStaff(event.target.checked)}
+                type="checkbox"
+              />
+              <span>
+                <span className="block font-medium text-[#31443b]">Also delete linked staff profiles</span>
+                <span className="mt-1 block text-xs text-[#73827b]">
+                  Any active staff profiles linked to this user will also be soft-deleted.
+                </span>
+              </span>
+            </label>
+            <div className="mt-5 flex justify-end gap-3">
+              <button
+                className="rounded-xl border border-[#dce4de] px-4 py-3 text-sm font-semibold text-[#52665a]"
+                disabled={submitting}
+                onClick={() => setDeletingUser(undefined)}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="rounded-xl bg-red-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
+                disabled={submitting}
+                onClick={removeUser}
+                type="button"
+              >
+                {submitting ? 'Deleting…' : 'Delete user'}
+              </button>
+            </div>
+          </div>
         )}
 
         <section
@@ -282,14 +377,29 @@ export default function UsersIndex({auth}: AuthProps) {
                       {listedUser.role}
                     </td>
                     <td className="px-5 py-4 text-right sm:px-6">
-                      <button
-                        className="font-semibold text-[#3f8062] hover:text-[#123b32] disabled:cursor-not-allowed disabled:text-[#aab5ad]"
-                        disabled={listedUser.role === 'super-admin'}
-                        onClick={() => beginEdit(listedUser)}
-                        type="button"
-                      >
-                        {listedUser.role === 'super-admin' ? 'Protected' : 'Edit'}
-                      </button>
+                      <div className="flex justify-end gap-3">
+                        <button
+                          className="font-semibold text-[#3f8062] hover:text-[#123b32] disabled:cursor-not-allowed disabled:text-[#aab5ad]"
+                          disabled={listedUser.role === 'super-admin'}
+                          onClick={() => beginEdit(listedUser)}
+                          type="button"
+                        >
+                          {listedUser.role === 'super-admin' ? 'Protected' : 'Edit'}
+                        </button>
+                        {listedUser.role !== 'super-admin' && (
+                          <button
+                            className="font-semibold text-red-700 hover:text-red-900"
+                            onClick={() => {
+                              setDeletingUser(listedUser);
+                              setDeleteAssociatedStaff(false);
+                              setError(undefined);
+                            }}
+                            type="button"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))

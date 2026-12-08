@@ -43,3 +43,24 @@ async fn invalid_credentials_are_rejected_as_json(app: Application) -> laravel::
 
   Ok(())
 }
+
+#[laravel::test]
+async fn soft_deleted_users_cannot_log_in(app: Application) -> laravel::Result<()> {
+  let user = create!(User::factory() {
+    employee_id: "DELETED-001",
+    deleted_at: Some(laravel::now()),
+  })
+  .await?;
+
+  app
+    .post("/api/login")
+    .json(json!({
+        "employee_id": user.employee_id,
+        "password": "password",
+    }))
+    .await
+    .assert_unprocessable()
+    .assert_json_path("errors.employee_id.0", "These credentials do not match our records.");
+
+  Ok(())
+}

@@ -21,12 +21,14 @@ pub fn routes(route: &mut Router) {
         route.patch("/services/{id}", services::update);
 
         route.get("/staffs", staffs::index);
-        route.post("/staffs", unimplemented::collection);
-        route.patch("/staffs/{id}", unimplemented::item);
+        route.post("/staffs", staffs::store);
+        route.patch("/staffs/{id}", staffs::update);
+        route.delete("/staffs/{id}", staffs::destroy);
 
         route.get("/users", users::index);
         route.post("/users", users::store);
         route.patch("/users/{id}", users::update);
+        route.delete("/users/{id}", users::destroy);
 
         route.get("/products", products::index);
         route.post("/products", unimplemented::collection);

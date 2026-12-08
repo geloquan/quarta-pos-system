@@ -1,10 +1,13 @@
-use laravel::auth::{Authenticatable, RememberToken};
+use crate::models::Staff;
+use laravel::auth::{Authenticatable, RememberToken, UserProvider};
+use laravel::container::Container;
 use laravel::hash::PasswordHash;
-use laravel::model::{create, factory, model, Faker, HasMany, IntoCreate, BelongsTo};
+use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::prelude::Enum;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
-use crate::models::Staff;
+use std::future::{Future, ready};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "kebab-case")]
@@ -80,5 +83,48 @@ impl UserFactory {
       password: "password",
       deleted_at: None::<Timestamp>,
     })
+  }
+}
+
+pub struct ActiveUsers;
+
+impl UserProvider for ActiveUsers {
+  type User = User;
+
+  async fn find(&self, id: &i64) -> laravel::Result<Option<User>> {
+    User::query()
+      .filter(User::id.eq(*id) & User::deleted_at.is_null())
+      .first()
+      .await
+  }
+
+  async fn find_for_login(&self, login: &str) -> laravel::Result<Option<User>> {
+    User::query()
+      .filter(User::employee_id.eq(login.to_owned()) & User::deleted_at.is_null())
+      .first()
+      .await
+  }
+
+  async fn update_password(&self, user: &User, password: &PasswordHash) -> laravel::Result<()> {
+    User::query()
+      .filter(User::id.eq(user.id))
+      .update()
+      .password(password.clone())
+      .await?;
+
+    Ok(())
+  }
+
+  async fn update_remember_token(&self, user: &User, token: &str) -> laravel::Result<()> {
+    let id = user.id;
+    laravel::db::query!("UPDATE users SET remember_token = {token} WHERE id = {id}")
+      .update()
+      .await?;
+
+    Ok(())
+  }
+
+  fn __resolve(_: Container) -> impl Future<Output = laravel::Result<Arc<Self>>> + Send {
+    ready(Ok(Arc::new(Self)))
   }
 }

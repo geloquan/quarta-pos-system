@@ -1,9 +1,12 @@
+use crate::actions::accounts::create_user_account;
+use crate::models::Staff;
 use crate::models::{Role, User};
-use laravel::db::{self, transaction};
+use laravel::db::transaction;
 use laravel::http::Created;
 use laravel::model::{create, update as model_update};
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
+use laravel::validation::{Rule, Rules, Sometimes, ValidatesRequest};
 
 #[laravel::query]
 pub struct UserFilters {
@@ -24,6 +27,7 @@ pub async fn index(
   }
 
   let users = User::query()
+    .filter(User::deleted_at.is_null())
     .order_by(User::id.desc())
     .paginate(u64::from(filters.per_page))
     .page(Some(u64::from(filters.page)))
@@ -34,12 +38,26 @@ pub async fn index(
 }
 
 #[laravel::input]
-#[validate(authenticated)]
 pub struct NewUser {
   #[validate(required, max_length(64))]
   pub name: String,
   #[validate(required)]
   pub role: Role,
+  pub create_staff_profile: Sometimes<bool>,
+}
+
+impl ValidatesRequest for NewUser {
+  async fn authorize(request: &Request) -> laravel::Result<bool> {
+    Ok(request.authenticated().await?)
+  }
+
+  async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
+    if self.role == Role::Staff {
+      Ok(rules)
+    } else {
+      Ok(rules.field("create_staff_profile", [Rule::prohibited()]))
+    }
+  }
 }
 
 pub async fn store(
@@ -56,23 +74,21 @@ pub async fn store(
     return Err(laravel::Error::msg("Invalid role"));
   }
 
+  let create_staff_profile = input.create_staff_profile.present().copied().unwrap_or(false);
   let user = transaction(async move |_| {
-    let employee_id_number =
-      db::query!("UPDATE employee_id_counters SET next_value = next_value + 1 WHERE id = 1 RETURNING next_value")
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| laravel::Error::msg("Employee ID counter is missing"))?;
-    let employee_id = format!("{employee_id_number:04}");
+    let account = create_user_account(input.name, role, &user).await?;
 
-    create!(User {
-      name: input.name,
-      employee_id,
-      role,
-      password: "password",
-      created_by: user.id,
-      updated_by: user.id,
-    })
-    .await
+    if create_staff_profile {
+      create!(Staff {
+        name: account.name.clone(),
+        user: &account,
+        creator: &user,
+        updater: &user,
+      })
+      .await?;
+    }
+
+    Ok(account)
   })
   .await?;
 
@@ -98,7 +114,9 @@ pub async fn update(
   }
 
   let updated_user = transaction(async move |_| {
-    let user = User::find(user_id)
+    let user = User::query()
+      .filter(User::id.eq(user_id) & User::deleted_at.is_null())
+      .first()
       .await?
       .ok_or_else(|| laravel::Error::msg("User not found"))?;
 
@@ -130,4 +148,55 @@ pub async fn update(
   .await?;
 
   Ok(Json(updated_user))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct DeleteUser {
+  #[serde(default)]
+  pub delete_associated_staff: bool,
+}
+
+pub async fn destroy(
+  Authenticated(current_user): Authenticated<User>,
+  Params(user_id): Params<i64>,
+  Valid(input): Valid<DeleteUser>,
+) -> laravel::Result<Json<serde_json::Value>> {
+  if !matches!(current_user.role, Role::Admin | Role::SuperAdmin) {
+    laravel::abort!(403);
+  }
+
+  transaction(async move |_| {
+    let user = User::query()
+      .filter(User::id.eq(user_id) & User::deleted_at.is_null())
+      .lock_for_update()
+      .first_or_fail()
+      .await?;
+
+    if user.role == Role::SuperAdmin {
+      laravel::abort!(403);
+    }
+
+    let deleted_at = laravel::now();
+    if input.delete_associated_staff {
+      model_update!(Staff::query().filter(
+        Staff::user_id.eq(user.id) & Staff::deleted_at.is_null()
+      ) {
+        deleted_at: deleted_at.clone(),
+        deleted_by: current_user.id,
+      })
+      .await?;
+    }
+
+    model_update!(User::query().filter(User::id.eq(user.id)) {
+      deleted_at,
+      deleted_by: current_user.id,
+    })
+    .await?;
+
+    Ok(())
+  })
+  .await?;
+
+  Ok(Json(serde_json::json!({"deleted": true})))
 }

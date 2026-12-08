@@ -22,6 +22,7 @@ const navigation: NavigationItem[] = [
   {label: 'Services', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Customers', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Reports', roles: ['super-admin', 'admin', 'manager']},
+  {label: 'Staff Manage', href: '/bo/staffs', roles: ['admin', 'super-admin']},
   {label: 'User Manage', href: '/bo/users', roles: ['admin', 'super-admin']},
 ];
 
@@ -114,7 +115,13 @@ export default function AppLayout({children, currentPath, user}: Props) {
           </Link>
           <div className="hidden text-sm text-[#73827b] lg:block">
             Point of sale <span className="px-2 text-[#c5cec8]">/</span>{' '}
-            {currentPath === '/bo' ? 'Back Office' : currentPath === '/bo/users' ? 'User Manage' : 'Workspace'}
+            {currentPath === '/bo'
+              ? 'Back Office'
+              : currentPath === '/bo/staffs'
+                ? 'Staff Manage'
+                : currentPath === '/bo/users'
+                  ? 'User Manage'
+                  : 'Workspace'}
           </div>
           <div className="ml-auto flex items-center gap-3">
                         <span

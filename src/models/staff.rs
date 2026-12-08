@@ -10,6 +10,8 @@ pub struct Staff {
   pub user_id: Option<i64>,
   pub created_by: i64,
   pub updated_by: i64,
+  pub deleted_by: Option<i64>,
+  pub deleted_at: Option<Timestamp>,
   pub created_at: Timestamp,
   pub updated_at: Timestamp,
 
@@ -19,6 +21,8 @@ pub struct Staff {
   pub creator: BelongsTo<User>,
   #[belongs_to(foreign_key = "updated_by")]
   pub updater: BelongsTo<User>,
+  #[belongs_to(foreign_key = "deleted_by")]
+  pub deleter: BelongsTo<Option<User>>,
   #[has_many(foreign_key = "service_provider")]
   pub order_items: HasMany<CustomerOrderItem>,
 }

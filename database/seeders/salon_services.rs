@@ -2,7 +2,7 @@ use laravel::db::seeder;
 use laravel::model::create;
 use laravel::numeric::Decimal;
 
-use crate::models::{Service, User};
+use crate::models::{Role, Service, User};
 
 #[seeder(without_events)]
 pub async fn salon_services() -> laravel::Result<()> {
@@ -12,6 +12,7 @@ pub async fn salon_services() -> laravel::Result<()> {
       name: "Test User",
       employee_id: "TEST-001",
       password: "password",
+      role: Role::SuperAdmin
     }),
   )
   .await?;

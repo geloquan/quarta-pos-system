@@ -24,4 +24,4 @@ pub use product_category::{ProductCategory, ProductCategoryFactory};
 pub use service::{Service, ServiceFactory};
 pub use service_package::{ServicePackage, ServicePackageFactory};
 pub use staff::{Staff, StaffFactory};
-pub use user::{Role, User, UserFactory};
+pub use user::{ActiveUsers, Role, User, UserFactory};
