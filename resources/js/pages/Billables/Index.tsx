@@ -55,6 +55,60 @@ function getErrorMessage(error: unknown): string {
     return error instanceof ApiError ? error.message : 'The request could not be completed.';
 }
 
+const VAT_OPTIONS: { value: VatType; label: string }[] = [
+    { value: 'vatable', label: 'Vatable' },
+    { value: 'exempt', label: 'Exempt' },
+    { value: 'zero_rated', label: 'Zero-rated' },
+];
+
+function formatPeso(amount: number): string {
+    return `₱${amount.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function Toggle({
+    checked,
+    onChange,
+    label,
+    description,
+    danger = false,
+}: {
+    checked: boolean;
+    onChange: (next: boolean) => void;
+    label: string;
+    description?: string;
+    danger?: boolean;
+}) {
+    return (
+        <button
+            aria-checked={checked}
+            className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition ${
+                danger
+                    ? 'border-red-200 bg-red-50 text-red-800'
+                    : 'border-[#dce4de] bg-white text-[#52665a] hover:bg-[#f8faf8]'
+            }`}
+            onClick={() => onChange(!checked)}
+            role="switch"
+            type="button"
+        >
+            <span
+                className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition ${
+                    checked ? (danger ? 'bg-red-700' : 'bg-[#123b32]') : 'bg-[#cfd8d2]'
+                }`}
+            >
+                <span
+                    className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
+                        checked ? 'left-[18px]' : 'left-0.5'
+                    }`}
+                />
+            </span>
+            <span className="text-sm">
+                <span className="block font-medium">{label}</span>
+                {description && <span className="mt-0.5 block text-xs opacity-80">{description}</span>}
+            </span>
+        </button>
+    );
+}
+
 export default function BillablesPage({ auth }: AuthProps) {
     const user = auth?.user;
     const isSuperAdmin = user?.role === 'super-admin';
@@ -76,6 +130,8 @@ export default function BillablesPage({ auth }: AuthProps) {
     const [servicesLoading, setServicesLoading] = useState(false);
     const [servicesError, setServicesError] = useState<string>();
     const [formError, setFormError] = useState<string>();
+    const [discountMode, setDiscountMode] = useState<'percent' | 'fixed'>('percent');
+    const [discountInput, setDiscountInput] = useState('');
     const [deleting, setDeleting] = useState<Billable>();
     const [forceDelete, setForceDelete] = useState(false);
     const [deletingRequest, setDeletingRequest] = useState(false);
@@ -156,6 +212,7 @@ export default function BillablesPage({ auth }: AuthProps) {
     function beginCreate() {
         setEditing(undefined);
         setForm(EMPTY_FORM);
+        setDiscountInput('');
         setFormError(undefined);
         setDialogOpen(true);
     }
@@ -170,6 +227,7 @@ export default function BillablesPage({ auth }: AuthProps) {
             vat_type: billable.vat_type ?? 'vatable',
             sc_pwd_eligible: billable.sc_pwd_eligible ?? false,
         });
+        setDiscountInput('');
         setFormError(undefined);
         setDialogOpen(true);
     }
@@ -228,6 +286,27 @@ export default function BillablesPage({ auth }: AuthProps) {
     const serviceOptions = Array.from(
         new Map([...availableServices, ...(editing?.services ?? [])].map((service) => [service.id, service])).values(),
     );
+    const selectedServices = serviceOptions.filter((service) => form.service_ids.includes(service.id));
+    const servicesTotal = selectedServices.reduce((sum, service) => sum + Number(service.price), 0);
+    const packagePrice = Number(form.price) || 0;
+    const discountAmount = servicesTotal - packagePrice;
+    const discountPercent = servicesTotal > 0 ? (discountAmount / servicesTotal) * 100 : 0;
+
+    function adjustPrice(delta: number) {
+        setForm((value) => {
+            const next = Math.max(0, (Number(value.price) || 0) + delta);
+            return { ...value, price: String(Math.round(next * 100) / 100) };
+        });
+    }
+
+    function applyDiscount(mode: 'percent' | 'fixed', amount: number) {
+        if (servicesTotal <= 0 || !Number.isFinite(amount) || amount < 0) return;
+        const next =
+            mode === 'percent'
+                ? servicesTotal * (1 - Math.min(amount, 100) / 100)
+                : Math.max(0, servicesTotal - amount);
+        setForm((value) => ({ ...value, price: next.toFixed(2) }));
+    }
 
     return (
         <>
@@ -461,18 +540,47 @@ export default function BillablesPage({ auth }: AuthProps) {
                             value={form.description}
                         />
                     </label>
-                    <label className="block text-sm font-medium text-[#52665a]">
-                        Price
-                        <input
-                            className="mt-1.5 w-full rounded-xl border border-[#dce4de] px-3 py-2.5 text-[#263a30] outline-none focus:border-[#6c8b73] focus:ring-2 focus:ring-[#6c8b73]/20"
-                            min="0"
-                            onChange={(event) => setForm((value) => ({ ...value, price: event.target.value }))}
-                            required
-                            step="0.01"
-                            type="number"
-                            value={form.price}
-                        />
-                    </label>
+                    <div>
+                        <label className="block text-sm font-medium text-[#52665a]" htmlFor="billable-price">
+                            Price
+                        </label>
+                        <div className="mt-1.5 flex items-stretch gap-2">
+                            <button
+                                aria-label="Decrease price by 200 pesos"
+                                className="rounded-xl border border-[#dce4de] px-3 text-sm font-semibold text-[#52665a] hover:bg-[#f1f5ef] disabled:opacity-40"
+                                disabled={(Number(form.price) || 0) <= 0}
+                                onClick={() => adjustPrice(-200)}
+                                type="button"
+                            >
+                                −200
+                            </button>
+                            <div className="relative flex-1">
+                                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[#849188]">
+                                    ₱
+                                </span>
+                                <input
+                                    className="w-full rounded-xl border border-[#dce4de] py-2.5 pl-7 pr-3 text-[#263a30] tabular-nums outline-none focus:border-[#6c8b73] focus:ring-2 focus:ring-[#6c8b73]/20"
+                                    id="billable-price"
+                                    inputMode="decimal"
+                                    min="0"
+                                    onChange={(event) => setForm((value) => ({ ...value, price: event.target.value }))}
+                                    placeholder="0.00"
+                                    required
+                                    step="0.01"
+                                    type="number"
+                                    value={form.price}
+                                />
+                            </div>
+                            <button
+                                aria-label="Increase price by 200 pesos"
+                                className="rounded-xl bg-[#123b32] px-3 text-sm font-semibold text-white hover:bg-[#1c5144]"
+                                onClick={() => adjustPrice(200)}
+                                type="button"
+                            >
+                                +200
+                            </button>
+                        </div>
+                    </div>
                     {kind === 'service_package' && (
                         <fieldset className="space-y-2">
                             <legend className="text-sm font-medium text-[#52665a]">
@@ -489,63 +597,180 @@ export default function BillablesPage({ auth }: AuthProps) {
                                 <p className="text-sm text-[#849188]">No services are available to add.</p>
                             ) : (
                                 <div className="max-h-48 space-y-2 overflow-y-auto rounded-xl border border-[#dce4de] p-3">
-                                    {serviceOptions.map((service) => (
-                                        <label
-                                            key={service.id}
-                                            className="flex items-center justify-between gap-3 text-sm text-[#52665a]"
-                                        >
-                                            <span className="flex items-center gap-2">
-                                                <input
-                                                    checked={form.service_ids.includes(service.id)}
-                                                    onChange={(event) =>
-                                                        setForm((value) => ({
-                                                            ...value,
-                                                            service_ids: event.target.checked
-                                                                ? [...value.service_ids, service.id]
-                                                                : value.service_ids.filter((id) => id !== service.id),
-                                                        }))
-                                                    }
-                                                    type="checkbox"
-                                                />
-                                                {service.name}
-                                            </span>
-                                            <span className="tabular-nums">₱{Number(service.price).toFixed(2)}</span>
-                                        </label>
-                                    ))}
+                                    {serviceOptions.map((service) => {
+                                        const selected = form.service_ids.includes(service.id);
+                                        return (
+                                            <button
+                                                key={service.id}
+                                                aria-pressed={selected}
+                                                className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition ${
+                                                    selected
+                                                        ? 'border-[#123b32] bg-[#f1f5ef] text-[#123b32]'
+                                                        : 'border-transparent text-[#52665a] hover:bg-[#f8faf8]'
+                                                }`}
+                                                onClick={() =>
+                                                    setForm((value) => ({
+                                                        ...value,
+                                                        service_ids: selected
+                                                            ? value.service_ids.filter((id) => id !== service.id)
+                                                            : [...value.service_ids, service.id],
+                                                    }))
+                                                }
+                                                type="button"
+                                            >
+                                                <span className="flex items-center gap-2">
+                                                    <span
+                                                        className={`flex h-4 w-4 items-center justify-center rounded text-[10px] font-bold ${
+                                                            selected
+                                                                ? 'bg-[#123b32] text-white'
+                                                                : 'border border-[#c5d0c8] bg-white text-transparent'
+                                                        }`}
+                                                    >
+                                                        ✓
+                                                    </span>
+                                                    {service.name}
+                                                </span>
+                                                <span className="tabular-nums">{formatPeso(Number(service.price))}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             )}
+                            <div className="space-y-2 rounded-xl bg-[#f1f5ef] p-3 text-sm text-[#52665a]">
+                                <div className="flex justify-between">
+                                    <span>Services total</span>
+                                    <span className="font-medium tabular-nums text-[#263a30]">
+                                        {formatPeso(servicesTotal)}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span>Package price</span>
+                                    <span className="font-medium tabular-nums text-[#263a30]">
+                                        {form.price === '' ? '—' : formatPeso(packagePrice)}
+                                    </span>
+                                </div>
+                                {form.price !== '' && servicesTotal > 0 && (
+                                    <div className="flex justify-between border-t border-[#dce4de] pt-2">
+                                        <span>{discountAmount >= 0 ? 'Discount' : 'Above services total'}</span>
+                                        <span
+                                            className={`font-semibold tabular-nums ${
+                                                discountAmount >= 0 ? 'text-[#123b32]' : 'text-red-700'
+                                            }`}
+                                        >
+                                            {formatPeso(Math.abs(discountAmount))} (
+                                            {Math.abs(discountPercent).toFixed(1)}%{' '}
+                                            {discountAmount >= 0 ? 'off' : 'over'})
+                                        </span>
+                                    </div>
+                                )}
+                                <div className="space-y-2 border-t border-[#dce4de] pt-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-xs text-[#849188]">% off</span>
+                                        {[5, 10, 15, 20].map((percent) => (
+                                            <button
+                                                key={percent}
+                                                className="rounded-full border border-[#dce4de] bg-white px-2.5 py-1 text-xs font-semibold text-[#52665a] hover:bg-[#f8faf8] disabled:opacity-40"
+                                                disabled={servicesTotal <= 0}
+                                                onClick={() => applyDiscount('percent', percent)}
+                                                type="button"
+                                            >
+                                                {percent}% off
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-xs text-[#849188]">₱ off</span>
+                                        {[100, 200, 300, 500].map((amount) => (
+                                            <button
+                                                key={amount}
+                                                className="rounded-full border border-[#dce4de] bg-white px-2.5 py-1 text-xs font-semibold text-[#52665a] hover:bg-[#f8faf8] disabled:opacity-40"
+                                                disabled={servicesTotal <= 0}
+                                                onClick={() => applyDiscount('fixed', amount)}
+                                                type="button"
+                                            >
+                                                ₱{amount} off
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <div className="grid shrink-0 grid-cols-2 gap-0.5 rounded-lg bg-white p-0.5" role="radiogroup" aria-label="Discount type">
+                                            {(['percent', 'fixed'] as const).map((mode) => (
+                                                <button
+                                                    key={mode}
+                                                    aria-checked={discountMode === mode}
+                                                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                                                        discountMode === mode
+                                                            ? 'bg-[#123b32] text-white'
+                                                            : 'text-[#73827b] hover:text-[#123b32]'
+                                                    }`}
+                                                    onClick={() => {
+                                                        setDiscountMode(mode);
+                                                        if (discountInput !== '') applyDiscount(mode, Number(discountInput));
+                                                    }}
+                                                    role="radio"
+                                                    type="button"
+                                                >
+                                                    {mode === 'percent' ? '%' : '₱'}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        <input
+                                            aria-label="Custom discount amount"
+                                            className="w-full rounded-lg border border-[#dce4de] bg-white px-3 py-1.5 text-xs tabular-nums text-[#263a30] outline-none focus:border-[#6c8b73] focus:ring-2 focus:ring-[#6c8b73]/20 disabled:opacity-40"
+                                            disabled={servicesTotal <= 0}
+                                            inputMode="decimal"
+                                            min="0"
+                                            onChange={(event) => {
+                                                setDiscountInput(event.target.value);
+                                                if (event.target.value !== '') {
+                                                    applyDiscount(discountMode, Number(event.target.value));
+                                                }
+                                            }}
+                                            placeholder={discountMode === 'percent' ? 'Custom % off' : 'Custom ₱ off'}
+                                            step="0.01"
+                                            type="number"
+                                            value={discountInput}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
                         </fieldset>
                     )}
                     {kind === 'product' && (
                         <>
-                            <label className="block text-sm font-medium text-[#52665a]">
-                                VAT type
-                                <select
-                                    className="mt-1.5 w-full rounded-xl border border-[#dce4de] px-3 py-2.5 text-[#263a30] outline-none focus:border-[#6c8b73] focus:ring-2 focus:ring-[#6c8b73]/20"
-                                    onChange={(event) => {
-                                        const vatType = event.target.value;
-                                        if (vatType === 'vatable' || vatType === 'exempt' || vatType === 'zero_rated') {
-                                            setForm((value) => ({ ...value, vat_type: vatType }));
-                                        }
-                                    }}
-                                    required
-                                    value={form.vat_type}
+                            <div>
+                                <span className="block text-sm font-medium text-[#52665a]" id="vat-type-label">
+                                    VAT type
+                                </span>
+                                <div
+                                    aria-labelledby="vat-type-label"
+                                    className="mt-1.5 grid grid-cols-3 gap-1 rounded-xl bg-[#f1f5ef] p-1"
+                                    role="radiogroup"
                                 >
-                                    <option value="vatable">Vatable</option>
-                                    <option value="exempt">Exempt</option>
-                                    <option value="zero_rated">Zero-rated</option>
-                                </select>
-                            </label>
-                            <label className="flex items-center gap-2 text-sm text-[#52665a]">
-                                <input
-                                    checked={form.sc_pwd_eligible}
-                                    onChange={(event) =>
-                                        setForm((value) => ({ ...value, sc_pwd_eligible: event.target.checked }))
-                                    }
-                                    type="checkbox"
-                                />
-                                Senior citizen / PWD eligible
-                            </label>
+                                    {VAT_OPTIONS.map((option) => (
+                                        <button
+                                            key={option.value}
+                                            aria-checked={form.vat_type === option.value}
+                                            className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                                                form.vat_type === option.value
+                                                    ? 'bg-white text-[#123b32] shadow-sm'
+                                                    : 'text-[#73827b] hover:text-[#123b32]'
+                                            }`}
+                                            onClick={() => setForm((value) => ({ ...value, vat_type: option.value }))}
+                                            role="radio"
+                                            type="button"
+                                        >
+                                            {option.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <Toggle
+                                checked={form.sc_pwd_eligible}
+                                description="Allows the SC/PWD discount to apply to this product."
+                                label="Senior citizen / PWD eligible"
+                                onChange={(next) => setForm((value) => ({ ...value, sc_pwd_eligible: next }))}
+                            />
                         </>
                     )}
                     {formError && (
@@ -592,17 +817,13 @@ export default function BillablesPage({ auth }: AuthProps) {
                         )}
                     </p>
                     {isSuperAdmin && (
-                        <label className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-                            <input
-                                checked={forceDelete}
-                                onChange={(event) => setForceDelete(event.target.checked)}
-                                type="checkbox"
-                            />
-                            <span>
-                                Permanently force delete this record. This action cannot be undone and is restricted to
-                                super-admins.
-                            </span>
-                        </label>
+                        <Toggle
+                            checked={forceDelete}
+                            danger
+                            description="This action cannot be undone and is restricted to super-admins."
+                            label="Permanently force delete this record"
+                            onChange={setForceDelete}
+                        />
                     )}
                     {deleteError && (
                         <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
