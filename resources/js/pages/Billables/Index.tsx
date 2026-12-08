@@ -664,59 +664,68 @@ export default function BillablesPage({ auth }: AuthProps) {
                                     </div>
                                 )}
                                 <div className="space-y-2 border-t border-[#dce4de] pt-2">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-xs text-[#849188]">% off</span>
-                                        {[5, 10, 15, 20].map((percent) => (
+                                    <div
+                                        aria-label="Discount type"
+                                        className="flex flex-wrap items-center gap-2"
+                                        role="radiogroup"
+                                    >
+                                        <span className="text-xs text-[#849188]">Discount</span>
+                                        {(['percent', 'fixed'] as const).map((mode) => (
                                             <button
-                                                key={percent}
-                                                className="rounded-full border border-[#dce4de] bg-white px-2.5 py-1 text-xs font-semibold text-[#52665a] hover:bg-[#f8faf8] disabled:opacity-40"
-                                                disabled={servicesTotal <= 0}
-                                                onClick={() => applyDiscount('percent', percent)}
+                                                key={mode}
+                                                aria-checked={discountMode === mode}
+                                                className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold transition ${
+                                                    discountMode === mode
+                                                        ? 'bg-[#123b32] text-white'
+                                                        : 'border border-[#dce4de] bg-white text-[#52665a] hover:bg-[#f8faf8]'
+                                                }`}
+                                                onClick={() => {
+                                                    setDiscountMode(mode);
+                                                    if (discountInput !== '') applyDiscount(mode, Number(discountInput));
+                                                }}
+                                                role="radio"
                                                 type="button"
                                             >
-                                                {percent}% off
+                                                {mode === 'percent' ? '% off' : '₱ off'}
                                             </button>
                                         ))}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-xs text-[#849188]">₱ off</span>
-                                        {[100, 200, 300, 500].map((amount) => (
-                                            <button
-                                                key={amount}
-                                                className="rounded-full border border-[#dce4de] bg-white px-2.5 py-1 text-xs font-semibold text-[#52665a] hover:bg-[#f8faf8] disabled:opacity-40"
-                                                disabled={servicesTotal <= 0}
-                                                onClick={() => applyDiscount('fixed', amount)}
-                                                type="button"
-                                            >
-                                                ₱{amount} off
-                                            </button>
-                                        ))}
+                                        {(discountMode === 'percent' ? [5, 10, 15, 20] : [100, 200, 300, 500]).map(
+                                            (preset) => {
+                                                const active =
+                                                    form.price !== '' &&
+                                                    servicesTotal > 0 &&
+                                                    Math.abs(
+                                                        (discountMode === 'percent' ? discountPercent : discountAmount) -
+                                                            preset,
+                                                    ) < 0.005;
+                                                return (
+                                                    <button
+                                                        key={preset}
+                                                        aria-pressed={active}
+                                                        className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold transition disabled:opacity-40 ${
+                                                            active
+                                                                ? 'bg-[#123b32] text-white'
+                                                                : 'border border-[#dce4de] bg-white text-[#52665a] hover:bg-[#f8faf8]'
+                                                        }`}
+                                                        disabled={servicesTotal <= 0}
+                                                        onClick={() => {
+                                                            setDiscountInput('');
+                                                            applyDiscount(discountMode, preset);
+                                                        }}
+                                                        type="button"
+                                                    >
+                                                        {discountMode === 'percent' ? `${preset}% off` : `₱${preset} off`}
+                                                    </button>
+                                                );
+                                            },
+                                        )}
                                     </div>
                                     <div className="flex items-center gap-2">
-                                        <div className="grid shrink-0 grid-cols-2 gap-0.5 rounded-lg bg-white p-0.5" role="radiogroup" aria-label="Discount type">
-                                            {(['percent', 'fixed'] as const).map((mode) => (
-                                                <button
-                                                    key={mode}
-                                                    aria-checked={discountMode === mode}
-                                                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                                                        discountMode === mode
-                                                            ? 'bg-[#123b32] text-white'
-                                                            : 'text-[#73827b] hover:text-[#123b32]'
-                                                    }`}
-                                                    onClick={() => {
-                                                        setDiscountMode(mode);
-                                                        if (discountInput !== '') applyDiscount(mode, Number(discountInput));
-                                                    }}
-                                                    role="radio"
-                                                    type="button"
-                                                >
-                                                    {mode === 'percent' ? '%' : '₱'}
-                                                </button>
-                                            ))}
-                                        </div>
                                         <input
                                             aria-label="Custom discount amount"
-                                            className="w-full rounded-lg border border-[#dce4de] bg-white px-3 py-1.5 text-xs tabular-nums text-[#263a30] outline-none focus:border-[#6c8b73] focus:ring-2 focus:ring-[#6c8b73]/20 disabled:opacity-40"
+                                            className="w-full rounded-full border border-[#dce4de] bg-white px-4 py-1.5 text-xs tabular-nums text-[#263a30] outline-none focus:border-[#6c8b73] focus:ring-2 focus:ring-[#6c8b73]/20 disabled:opacity-40"
                                             disabled={servicesTotal <= 0}
                                             inputMode="decimal"
                                             min="0"
@@ -744,17 +753,17 @@ export default function BillablesPage({ auth }: AuthProps) {
                                 </span>
                                 <div
                                     aria-labelledby="vat-type-label"
-                                    className="mt-1.5 grid grid-cols-3 gap-1 rounded-xl bg-[#f1f5ef] p-1"
+                                    className="mt-1.5 flex flex-wrap gap-2"
                                     role="radiogroup"
                                 >
                                     {VAT_OPTIONS.map((option) => (
                                         <button
                                             key={option.value}
                                             aria-checked={form.vat_type === option.value}
-                                            className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                                            className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition ${
                                                 form.vat_type === option.value
-                                                    ? 'bg-white text-[#123b32] shadow-sm'
-                                                    : 'text-[#73827b] hover:text-[#123b32]'
+                                                    ? 'bg-[#123b32] text-white'
+                                                    : 'border border-[#dce4de] bg-white text-[#52665a] hover:bg-[#f1f5ef]'
                                             }`}
                                             onClick={() => setForm((value) => ({ ...value, vat_type: option.value }))}
                                             role="radio"
