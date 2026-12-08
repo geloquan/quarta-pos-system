@@ -22,8 +22,8 @@ export default function BackOffice({ auth }: AuthProps) {
     const controller = new AbortController();
 
     api
-      .get<PaginatedResponse<Product>>("/products", controller.signal)
-      .then(({ data }) => setProductCount(data.length))
+      .get<PaginatedResponse<Product>>("/billables?type=product", controller.signal)
+      .then(({ total }) => setProductCount(total))
       .catch((requestError: unknown) => {
         if (controller.signal.aborted) return;
         setError(requestError instanceof ApiError ? requestError.message : "Unable to load product data.");
@@ -70,7 +70,7 @@ export default function BackOffice({ auth }: AuthProps) {
                 (productCount ?? "—")
               )}
             </p>
-            <p className="mt-2 text-xs text-[#8a968e]">Loaded from the products API</p>
+            <p className="mt-2 text-xs text-[#8a968e]">Loaded from the billables API</p>
           </article>
           {[
             { label: "Today’s sales", initials: "SA" },
@@ -104,7 +104,7 @@ export default function BackOffice({ auth }: AuthProps) {
             <div className="flex items-center justify-between border-b border-[#edf1ed] px-6 py-5">
               <div>
                 <h2 className="font-semibold text-[#263a30]">Catalog snapshot</h2>
-                <p className="mt-1 text-xs text-[#8a968e]">Starter view backed by the products API</p>
+                <p className="mt-1 text-xs text-[#8a968e]">Starter view backed by the billables API</p>
               </div>
               <span className="rounded-full bg-[#f1f5ef] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#68806c]">
                 Live API
@@ -122,7 +122,7 @@ export default function BackOffice({ auth }: AuthProps) {
                 </div>
                 <h3 className="mt-4 text-sm font-semibold text-[#35483d]">Your catalog is ready to grow</h3>
                 <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-[#849188]">
-                  Once product management is connected, your current catalog will appear here.
+                  Current products from the billables catalog will appear here.
                 </p>
               </div>
             ) : productCount ? (

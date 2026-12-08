@@ -13,6 +13,7 @@ pub fn routes(route: &mut Router) {
 
   route.middleware(Authenticate).group(|route| {
     route.get("/bo", web::back_office::show);
+    route.get("/bo/billables", web::billables::index);
     route.get("/bo/staffs", web::staffs::index);
     route.get("/bo/users", web::users::index);
     route.get("/pos", web::point_of_sale::show);

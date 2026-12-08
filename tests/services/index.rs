@@ -1,4 +1,5 @@
-use app::models::{Service, User};
+use app::models::{Product, Service, ServicePackage, User};
+use laravel::model::create;
 use laravel::model::update;
 use laravel::testing::prelude::*;
 
@@ -48,6 +49,33 @@ async fn services_are_paginated_with_bounded_page_sizes(app: Application) -> lar
       "total": 25,
     }))
     .assert_json_count_at("data", 0);
+
+  Ok(())
+}
+
+#[laravel::test]
+async fn billables_can_be_searched_by_name(app: Application) -> laravel::Result<()> {
+  let user = User::factory().create().await?;
+  let service = create!(Service::factory() { name: "Searchable haircut" }).await?;
+  create!(Service::factory() { name: "Massage" }).await?;
+  let package = create!(ServicePackage::factory() { name: "Searchable spa bundle" }).await?;
+  create!(ServicePackage::factory() { name: "Facial bundle" }).await?;
+  let product = create!(Product::factory() { name: "Searchable shampoo" }).await?;
+  create!(Product::factory() { name: "Conditioner" }).await?;
+
+  for (kind, expected_id) in [
+    ("service", service.id),
+    ("service_package", package.id),
+    ("product", product.id),
+  ] {
+    app
+      .get(format!("/api/billables?type={kind}&search=Searchable"))
+      .acting_as(&user)
+      .await
+      .assert_ok()
+      .assert_json_path("total", 1)
+      .assert_json_path("data.0.id", expected_id);
+  }
 
   Ok(())
 }

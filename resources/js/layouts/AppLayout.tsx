@@ -18,8 +18,7 @@ interface NavigationItem {
 const navigation: NavigationItem[] = [
   {label: 'Back Office', href: '/bo', roles: []},
   {label: 'Sales', href: '/pos', roles: ['super-admin', 'admin', 'manager']},
-  {label: 'Products', roles: ['super-admin', 'admin', 'manager']},
-  {label: 'Services', roles: ['super-admin', 'admin', 'manager']},
+  {label: 'Billables', href: '/bo/billables', roles: ['super-admin', 'admin']},
   {label: 'Customers', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Reports', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Staff Manage', href: '/bo/staffs', roles: ['admin', 'super-admin']},
@@ -121,7 +120,9 @@ export default function AppLayout({children, currentPath, user}: Props) {
                 ? 'Staff Manage'
                 : currentPath === '/bo/users'
                   ? 'User Manage'
-                  : 'Workspace'}
+                    : currentPath === '/bo/billables'
+                      ? 'Billables'
+                    : 'Workspace'}
           </div>
           <div className="ml-auto flex items-center gap-3">
                         <span

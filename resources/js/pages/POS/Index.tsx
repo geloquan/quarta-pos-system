@@ -173,8 +173,7 @@ function formatPrice(amount: number) {
 }
 
 function itemList(response: CatalogResponse, kind: ItemKind): CatalogItem[] {
-  const key = `${kind}s` as "products" | "services" | "packages";
-  const items = response[key] ?? (kind === "service" ? response.data : undefined) ?? [];
+  const items = response.data ?? [];
 
   return items.map((item) => ({ ...item, kind }));
 }
@@ -1492,9 +1491,9 @@ export default function PointOfSale() {
   useEffect(() => {
     const controller = new AbortController();
     const sources: { path: string; kind: ItemKind }[] = [
-      { path: "/products", kind: "product" },
+      { path: "/billables?type=product&per_page=100", kind: "product" },
       { path: "/billables?type=service&per_page=100", kind: "service" },
-      { path: "/packages", kind: "package" },
+      { path: "/billables?type=service_package&per_page=100", kind: "package" },
     ];
 
     Promise.all(

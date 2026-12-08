@@ -28,6 +28,8 @@ pub struct BillableFilters {
   #[default = 20]
   #[validate(min_value(1), max_value(100))]
   pub per_page: u32,
+  #[validate(max_length(255))]
+  pub search: Option<String>,
 }
 
 pub async fn index(Query(filters): Query<BillableFilters>) -> laravel::Result<Json<serde_json::Value>> {
@@ -37,6 +39,14 @@ pub async fn index(Query(filters): Query<BillableFilters>) -> laravel::Result<Js
     BillableKind::Service => {
       let records = Service::query()
         .filter(Service::is_current.eq(true) & Service::deleted_at.is_null())
+        .filter(
+          filters
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|search| !search.is_empty())
+            .map(|search| Service::name.contains(search)),
+        )
         .order_by(Service::id.desc())
         .paginate(per_page)
         .page(Some(page))
@@ -47,6 +57,14 @@ pub async fn index(Query(filters): Query<BillableFilters>) -> laravel::Result<Js
     BillableKind::ServicePackage => {
       let records = ServicePackage::query()
         .filter(ServicePackage::is_current.eq(true) & ServicePackage::deleted_at.is_null())
+        .filter(
+          filters
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|search| !search.is_empty())
+            .map(|search| ServicePackage::name.contains(search)),
+        )
         .order_by(ServicePackage::id.desc())
         .paginate(per_page)
         .page(Some(page))
@@ -57,6 +75,14 @@ pub async fn index(Query(filters): Query<BillableFilters>) -> laravel::Result<Js
     BillableKind::Product => {
       let records = Product::query()
         .filter(Product::is_current.eq(true) & Product::deleted_at.is_null())
+        .filter(
+          filters
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|search| !search.is_empty())
+            .map(|search| Product::name.contains(search)),
+        )
         .order_by(Product::id.desc())
         .paginate(per_page)
         .page(Some(page))
