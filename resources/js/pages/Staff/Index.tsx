@@ -2,6 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { api, ApiError } from '../../api/client';
+import ResponsiveDialog from '../../components/ResponsiveDialog';
 import AppLayout from '../../layouts/AppLayout';
 import type { PaginatedResponse } from '../../types/api';
 import type { AuthProps } from '../../types/auth';
@@ -136,7 +137,7 @@ export default function StaffIndex({ auth }: AuthProps) {
                             Manage staff profiles and optional staff accounts.
                         </p>
                     </div>
-                    {canManageStaff && !showForm && (
+                    {canManageStaff && (
                         <button
                             className="rounded-xl bg-[#123b32] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1c5144]"
                             onClick={beginCreate}
@@ -173,28 +174,15 @@ export default function StaffIndex({ auth }: AuthProps) {
                     )}
                 </nav>
 
-                {showForm && (
-                    <form
-                        className="mt-8 rounded-2xl border border-[#e4ebe5] bg-white p-5 shadow-[0_6px_24px_rgba(27,55,40,0.03)] sm:p-6"
-                        onSubmit={submit}
-                    >
-                        <div className="flex items-start justify-between gap-4">
-                            <div>
-                                <h2 className="font-semibold text-[#263a30]">
-                                    {editingId === undefined ? 'Create staff profile' : 'Edit staff profile'}
-                                </h2>
-                                <p className="mt-1 text-xs text-[#8a968e]">
-                                    Add a profile for assigning staff to services at checkout.
-                                </p>
-                            </div>
-                            <button
-                                className="text-sm font-medium text-[#687c6e] hover:text-[#20372b]"
-                                onClick={() => setShowForm(false)}
-                                type="button"
-                            >
-                                Cancel
-                            </button>
-                        </div>
+                <ResponsiveDialog
+                    open={showForm}
+                    onClose={() => !submitting && setShowForm(false)}
+                    title={editingId === undefined ? 'Create staff profile' : 'Edit staff profile'}
+                >
+                    <form className="py-5" onSubmit={submit}>
+                        <p className="text-xs text-[#8a968e]">
+                            Add a profile for assigning staff to services at checkout.
+                        </p>
                         <div className="mt-5 max-w-xl">
                             <label className="block">
                                 <span className="mb-2 block text-sm font-medium text-[#31443b]">Name</span>
@@ -250,9 +238,9 @@ export default function StaffIndex({ auth }: AuthProps) {
                             </button>
                         </div>
                     </form>
-                )}
+                </ResponsiveDialog>
 
-                {!showForm && error && (
+                {!showForm && !deletingStaff && error && (
                     <p
                         className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
                         role="alert"
@@ -261,10 +249,14 @@ export default function StaffIndex({ auth }: AuthProps) {
                     </p>
                 )}
 
-                {deletingStaff && (
-                    <div className="mt-6 rounded-2xl border border-red-200 bg-white p-5 sm:p-6">
-                        <h2 className="font-semibold text-[#263a30]">Delete {deletingStaff.name}?</h2>
-                        <p className="mt-1 text-sm text-[#73827b]">
+                <ResponsiveDialog
+                    open={deletingStaff !== undefined}
+                    onClose={() => !submitting && setDeletingStaff(undefined)}
+                    title={deletingStaff ? `Delete ${deletingStaff.name}?` : ''}
+                >
+                    {deletingStaff && (
+                    <div className="py-5">
+                        <p className="text-sm text-[#73827b]">
                             The staff profile will be soft-deleted and hidden from active staff lists.
                         </p>
                         {deletingStaff.user_id != null && (
@@ -282,6 +274,14 @@ export default function StaffIndex({ auth }: AuthProps) {
                                     </span>
                                 </span>
                             </label>
+                        )}
+                        {error && (
+                            <p
+                                className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+                                role="alert"
+                            >
+                                {error}
+                            </p>
                         )}
                         <div className="mt-5 flex justify-end gap-3">
                             <button
@@ -302,7 +302,8 @@ export default function StaffIndex({ auth }: AuthProps) {
                             </button>
                         </div>
                     </div>
-                )}
+                    )}
+                </ResponsiveDialog>
 
                 <section className="mt-8 overflow-hidden rounded-2xl border border-[#e4ebe5] bg-white shadow-[0_6px_24px_rgba(27,55,40,0.03)]">
                     <div className="flex items-center justify-between border-b border-[#edf1ed] px-5 py-4 sm:px-6">

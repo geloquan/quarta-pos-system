@@ -2,6 +2,7 @@ import {Head, Link} from '@inertiajs/react';
 import {type FormEvent, useEffect, useState} from 'react';
 
 import {api, ApiError} from '../../api/client';
+import ResponsiveDialog from '../../components/ResponsiveDialog';
 import AppLayout from '../../layouts/AppLayout';
 import type {PaginatedResponse} from '../../types/api';
 import type {AuthProps} from '../../types/auth';
@@ -141,7 +142,7 @@ export default function UsersIndex({auth}: AuthProps) {
             </h1>
             <p className="mt-2 text-sm text-[#73827b]">Manage team accounts and their access roles.</p>
           </div>
-          {canManageUsers && !showForm && (
+          {canManageUsers && (
             <button
               className="rounded-xl bg-[#123b32] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1c5144]"
               onClick={beginCreate}
@@ -178,29 +179,16 @@ export default function UsersIndex({auth}: AuthProps) {
           )}
         </nav>
 
-        {showForm && (
-          <form
-            className="mt-8 rounded-2xl border border-[#e4ebe5] bg-white p-5 shadow-[0_6px_24px_rgba(27,55,40,0.03)] sm:p-6"
-            onSubmit={submit}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="font-semibold text-[#263a30]">
-                  {editingId === undefined ? 'Create user' : 'Edit user'}
-                </h2>
-                <p className="mt-1 text-xs text-[#8a968e]">
-                  Enter the account details and choose an access role.
-                </p>
-              </div>
-              <button
-                className="text-sm font-medium text-[#687c6e] hover:text-[#20372b]"
-                onClick={() => setShowForm(false)}
-                type="button"
-              >
-                Cancel
-              </button>
-            </div>
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <ResponsiveDialog
+          open={showForm}
+          onClose={() => !submitting && setShowForm(false)}
+          title={editingId === undefined ? 'Create user' : 'Edit user'}
+        >
+          <form className="py-5" onSubmit={submit}>
+            <p className="text-xs text-[#8a968e]">
+              Enter the account details and choose an access role.
+            </p>
+            <div className="mt-5 grid gap-4">
               <label className="block">
                 <span className="mb-2 block text-sm font-medium text-[#31443b]">Name</span>
                 <input
@@ -273,9 +261,9 @@ export default function UsersIndex({auth}: AuthProps) {
               </button>
             </div>
           </form>
-        )}
+        </ResponsiveDialog>
 
-        {!showForm && error && (
+        {!showForm && !deletingUser && error && (
           <p
             className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
             role="alert"
@@ -284,10 +272,14 @@ export default function UsersIndex({auth}: AuthProps) {
           </p>
         )}
 
-        {deletingUser && (
-          <div className="mt-6 rounded-2xl border border-red-200 bg-white p-5 sm:p-6">
-            <h2 className="font-semibold text-[#263a30]">Delete {deletingUser.name}?</h2>
-            <p className="mt-1 text-sm text-[#73827b]">
+        <ResponsiveDialog
+          open={deletingUser !== undefined}
+          onClose={() => !submitting && setDeletingUser(undefined)}
+          title={deletingUser ? `Delete ${deletingUser.name}?` : ''}
+        >
+          {deletingUser && (
+          <div className="py-5">
+            <p className="text-sm text-[#73827b]">
               The user account will be soft-deleted and prevented from signing in.
             </p>
             <label className="mt-4 flex items-start gap-3 rounded-xl bg-[#f8faf8] p-4 text-sm">
@@ -304,6 +296,14 @@ export default function UsersIndex({auth}: AuthProps) {
                 </span>
               </span>
             </label>
+            {error && (
+              <p
+                className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+                role="alert"
+              >
+                {error}
+              </p>
+            )}
             <div className="mt-5 flex justify-end gap-3">
               <button
                 className="rounded-xl border border-[#dce4de] px-4 py-3 text-sm font-semibold text-[#52665a]"
@@ -323,7 +323,8 @@ export default function UsersIndex({auth}: AuthProps) {
               </button>
             </div>
           </div>
-        )}
+          )}
+        </ResponsiveDialog>
 
         <section
           className="mt-8 overflow-hidden rounded-2xl border border-[#e4ebe5] bg-white shadow-[0_6px_24px_rgba(27,55,40,0.03)]">

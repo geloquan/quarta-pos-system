@@ -2,6 +2,7 @@ import { Head } from "@inertiajs/react";
 import { useEffect, useState } from "react";
 
 import { api, ApiError } from "../../api/client";
+import ResponsiveDialog from "../../components/ResponsiveDialog";
 import AppLayout from "../../layouts/AppLayout";
 import type { PaginatedResponse } from "../../types/api";
 import type { AuthProps } from "../../types/auth";
