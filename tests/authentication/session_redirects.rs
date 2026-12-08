@@ -10,7 +10,7 @@ async fn guests_are_redirected_to_login_for_workspace_pages(app: Application) {
 #[laravel::test]
 async fn guests_receive_unauthorized_responses_from_the_api(app: Application) {
   app
-    .get("/api/products")
+    .get("/api/billables?type=product")
     .header("accept", "application/json")
     .await
     .assert_unauthorized();

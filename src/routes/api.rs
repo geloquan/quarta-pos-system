@@ -4,7 +4,7 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 use laravel::session::StartSession;
 
-use crate::http::handlers::api::{products, services, staffs, unimplemented, users};
+use crate::http::handlers::api::{billables, staffs, unimplemented, users};
 use crate::http::handlers::authentication;
 
 pub fn routes(route: &mut Router) {
@@ -16,9 +16,10 @@ pub fn routes(route: &mut Router) {
         .middleware(Throttle::per_minute(5).bucket("api-login"));
 
       route.middleware(Authenticate).group(|route| {
-        route.get("/services", services::index);
-        route.post("/services", services::store);
-        route.patch("/services/{id}", services::update);
+        route.get("/billables", billables::index);
+        route.post("/billables", billables::store);
+        route.patch("/billables/{id}", billables::update);
+        route.delete("/billables/{id}", billables::destroy);
 
         route.get("/staffs", staffs::index);
         route.post("/staffs", staffs::store);
@@ -30,10 +31,6 @@ pub fn routes(route: &mut Router) {
         route.patch("/users/{id}", users::update);
         route.delete("/users/{id}", users::destroy);
 
-        route.get("/products", products::index);
-        route.post("/products", unimplemented::collection);
-        route.patch("/products/{id}", unimplemented::item);
-
         route.get("/customers", unimplemented::collection);
         route.post("/customers", unimplemented::collection);
         route.patch("/customers/{id}", unimplemented::item);
@@ -41,13 +38,6 @@ pub fn routes(route: &mut Router) {
         route.get("/orders", unimplemented::collection);
         route.post("/orders", unimplemented::collection);
         route.patch("/orders/{id}", unimplemented::item);
-
-        route.get("/packages", unimplemented::collection);
-        route.post("/packages", unimplemented::collection);
-        route.patch("/packages/{id}", unimplemented::item);
-
-        route.get("/packages/{id}/items", unimplemented::item);
-        route.patch("/packages/{id}/items", unimplemented::item);
       });
     });
 

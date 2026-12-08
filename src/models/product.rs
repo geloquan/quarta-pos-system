@@ -12,8 +12,13 @@ pub struct Product {
   pub description: Option<String>,
   pub vat_type: String,
   pub sc_pwd_eligible: bool,
+  pub previous_id: Option<i64>,
+  #[default]
+  pub is_current: bool,
   pub created_by: Option<i64>,
   pub updated_by: Option<i64>,
+  pub deleted_by: Option<i64>,
+  pub deleted_at: Option<Timestamp>,
   pub created_at: Timestamp,
   pub updated_at: Timestamp,
 
@@ -21,6 +26,8 @@ pub struct Product {
   pub creator: BelongsTo<Option<User>>,
   #[belongs_to(foreign_key = "updated_by")]
   pub updater: BelongsTo<Option<User>>,
+  #[belongs_to(foreign_key = "deleted_by")]
+  pub deleter: BelongsTo<Option<User>>,
   #[belongs_to_many(
     table = "product_category_products",
     foreign_join_key = "product_id",
@@ -40,6 +47,10 @@ impl ProductFactory {
       description: Some(fake.paragraph()),
       vat_type: "vatable",
       sc_pwd_eligible: true,
+      previous_id: None,
+      is_current: true,
+      deleted_by: None::<i64>,
+      deleted_at: None::<Timestamp>,
       creator: User::factory(),
       updater: User::factory(),
     })

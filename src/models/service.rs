@@ -14,6 +14,8 @@ pub struct Service {
   pub price: Decimal,
   pub created_by: i64,
   pub updated_by: i64,
+  pub deleted_by: Option<i64>,
+  pub deleted_at: Option<Timestamp>,
   pub created_at: Timestamp,
   pub updated_at: Timestamp,
 
@@ -21,6 +23,8 @@ pub struct Service {
   pub creator: BelongsTo<User>,
   #[belongs_to(foreign_key = "updated_by")]
   pub updater: BelongsTo<User>,
+  #[belongs_to(foreign_key = "deleted_by")]
+  pub deleter: BelongsTo<Option<User>>,
   #[belongs_to_many(
     table = "service_package_items",
     foreign_join_key = "service_id",
@@ -36,10 +40,12 @@ impl ServiceFactory {
   fn definition(fake: &mut Faker) -> impl IntoCreate<Service> {
     create!(Service {
       name: fake.words(2),
-      description: fake.paragraph(),
+      description: fake.words(8),
       price: fake.decimal(1..=10_000, 2),
       previous_id: None,
       is_current: true,
+      deleted_by: None::<i64>,
+      deleted_at: None::<Timestamp>,
       creator: User::factory(),
       updater: User::factory(),
     })

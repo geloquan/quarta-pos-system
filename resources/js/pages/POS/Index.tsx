@@ -1493,7 +1493,7 @@ export default function PointOfSale() {
     const controller = new AbortController();
     const sources: { path: string; kind: ItemKind }[] = [
       { path: "/products", kind: "product" },
-      { path: "/services", kind: "service" },
+      { path: "/billables?type=service&per_page=100", kind: "service" },
       { path: "/packages", kind: "package" },
     ];
 
