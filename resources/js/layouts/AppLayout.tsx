@@ -17,13 +17,13 @@ interface NavigationItem {
 }
 
 const navigation: NavigationItem[] = [
-  {label: 'Overview', href: '/app', roles: []},
+  {label: 'Back Office', href: '/bo', roles: []},
   {label: 'Sales', href: '/pos', roles: ['super-admin', 'admin', 'manager', 'staff']},
   {label: 'Products', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Services', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Customers', roles: ['super-admin', 'admin', 'manager', 'staff']},
   {label: 'Reports', roles: ['super-admin', 'admin', 'manager']},
-  {label: 'Team', roles: ['super-admin', 'admin']},
+  {label: 'Users', href: '/bo/users', roles: ['super-admin', 'admin']},
 ];
 
 export default function AppLayout({children, currentPath, roleOverride, user}: Props) {
@@ -33,7 +33,7 @@ export default function AppLayout({children, currentPath, roleOverride, user}: P
   return (
     <div className="min-h-screen bg-[#f5f7f5] text-[#172a24] lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
       <aside className="hidden border-r border-white/10 bg-[#123b32] text-white lg:flex lg:flex-col">
-        <Link href="/app" className="flex items-center gap-3 px-7 py-7" aria-label="Quarta home">
+        <Link href="/bo" className="flex items-center gap-3 px-7 py-7" aria-label="Quarta Back Office">
                     <span
                       className="grid size-10 place-items-center rounded-xl bg-[#d6f36a] text-lg font-black text-[#123b32]">
                         Q
@@ -106,7 +106,7 @@ export default function AppLayout({children, currentPath, roleOverride, user}: P
       <div className="min-w-0">
         <header
           className="flex items-center justify-between border-b border-[#e7ece8] bg-white px-5 py-4 sm:px-8 lg:px-10">
-          <Link href="/app" className="flex items-center gap-2 lg:hidden">
+          <Link href="/bo" className="flex items-center gap-2 lg:hidden">
                         <span
                           className="grid size-8 place-items-center rounded-lg bg-[#123b32] text-sm font-black text-[#d6f36a]">
                             Q
@@ -115,7 +115,7 @@ export default function AppLayout({children, currentPath, roleOverride, user}: P
           </Link>
           <div className="hidden text-sm text-[#73827b] lg:block">
             Point of sale <span className="px-2 text-[#c5cec8]">/</span>{' '}
-            {currentPath === '/app' ? 'Overview' : 'Workspace'}
+            {currentPath === '/bo' ? 'Back Office' : currentPath === '/bo/users' ? 'Users' : 'Workspace'}
           </div>
           <div className="ml-auto flex items-center gap-3">
                         <span

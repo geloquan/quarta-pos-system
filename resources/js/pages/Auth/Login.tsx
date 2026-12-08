@@ -27,7 +27,7 @@ export default function Login() {
                 employee_id: employeeId,
                 password,
             });
-            window.location.assign('/app');
+            window.location.assign('/bo');
         } catch (requestError) {
             setError(
                 requestError instanceof ApiError

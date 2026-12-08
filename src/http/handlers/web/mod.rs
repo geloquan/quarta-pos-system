@@ -1,3 +1,4 @@
-pub mod welcome;
-pub mod dashboard;
+pub mod back_office;
 pub mod point_of_sale;
+pub mod users;
+pub mod welcome;

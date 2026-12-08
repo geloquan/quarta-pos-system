@@ -1,5 +1,5 @@
 use laravel::inertia::{self, Page, props};
 
 pub async fn show() -> Page {
-  inertia::render("Dashboard/Index", props! {})
+  inertia::render("BackOffice/Index", props! {})
 }

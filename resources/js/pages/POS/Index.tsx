@@ -2,6 +2,7 @@ import { Head, Link } from "@inertiajs/react";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, ApiError } from "../../api/client";
+import type { PaginatedResponse } from "../../types/api";
 import { ariaKeyShortcuts, KeyLabel, type KeyTone, KeyTag, useHotkeys } from "./Hotkeys";
 
 type ItemKind = "product" | "service" | "package";
@@ -42,13 +43,6 @@ interface CustomerResponse {
 interface Staff {
   id: number;
   name: string;
-}
-
-/** Laravel paginator: the staff list is in `data`. */
-interface StaffResponse {
-  data: Staff[];
-  current_page: number;
-  last_page: number;
 }
 
 interface Adjustment {
@@ -1541,7 +1535,7 @@ export default function PointOfSale() {
   useEffect(() => {
     const controller = new AbortController();
     api
-      .get<StaffResponse>("/staffs?per_page=100", controller.signal)
+      .get<PaginatedResponse<Staff>>("/staffs?per_page=100", controller.signal)
       .then((response) => {
         setStaffs([...response.data].sort((a, b) => a.name.localeCompare(b.name)));
       })
@@ -1869,7 +1863,7 @@ export default function PointOfSale() {
         <header className="flex h-[72px] items-center justify-between border-b border-[#daddd8] bg-white px-4 sm:px-7">
           <div className="flex items-center gap-4">
             <Link
-              href="/app"
+              href="/bo"
               aria-label="Return to workspace"
               className={`grid size-11 place-items-center rounded-xl bg-[#173b32] text-lg font-black text-[#d6f36a] transition hover:bg-[#245347] ${focusRing}`}
             >
