@@ -21,7 +21,7 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
       "id": user.id,
       "name": user.name,
       "employee_id": user.employee_id,
-      "role": user.role,
+      "role": user.role.as_str(),
     }
   })))
 }
