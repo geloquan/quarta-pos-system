@@ -1,4 +1,4 @@
-use app::models::{CustomerOrder, CustomerOrderItem, Role, User};
+use app::models::{Customer, CustomerOrder, CustomerOrderItem, Product, Role, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -83,5 +83,87 @@ async fn staff_can_clear_order_items(app: Application) -> laravel::Result<()> {
     0
   );
 
+  Ok(())
+}
+
+#[laravel::test]
+async fn staff_can_store_and_remove_items_on_their_server_order(app: Application) -> laravel::Result<()> {
+  let staff = create!(User::factory() { role: Role::Staff }).await?;
+  let order = create!(CustomerOrder::factory() { cashier: &staff }).await?;
+  let product = create!(Product::factory() {}).await?;
+
+  app
+    .post(format!("/api/orders/{}/items", order.id))
+    .acting_as(&staff)
+    .json(json!({
+      "payable_type": "product",
+      "payable_id": product.id,
+      "quantity": 2,
+    }))
+    .await
+    .assert_created()
+    .assert_json_path("payable_id", product.id);
+  let item_id = CustomerOrderItem::query()
+    .filter(CustomerOrderItem::customer_order_id.eq(order.id))
+    .first_or_fail()
+    .await?
+    .id;
+
+  app
+    .get(format!("/api/orders/{}", order.id))
+    .acting_as(&staff)
+    .await
+    .assert_ok()
+    .assert_json_path("items.0.id", item_id)
+    .assert_json_path("items.0.quantity", 2);
+
+  app
+    .delete(format!("/api/orders/{}/items/{}", order.id, item_id))
+    .acting_as(&staff)
+    .await
+    .assert_ok()
+    .assert_json_path("removed", true);
+
+  assert_eq!(
+    CustomerOrderItem::query()
+      .filter(CustomerOrderItem::customer_order_id.eq(order.id))
+      .count()
+      .await?,
+    0
+  );
+  Ok(())
+}
+
+#[laravel::test]
+async fn staff_can_create_a_customer_and_attach_it_to_their_order(app: Application) -> laravel::Result<()> {
+  let staff = create!(User::factory() { role: Role::Staff }).await?;
+  let order = create!(CustomerOrder::factory() { cashier: &staff }).await?;
+
+  app
+    .post("/api/customers")
+    .acting_as(&staff)
+    .json(json!({"nickname": "Walk-in Customer"}))
+    .await
+    .assert_created()
+    .assert_json_path("nickname", "Walk-in Customer");
+  let customer_id = Customer::query()
+    .filter(Customer::nickname.eq("Walk-in Customer"))
+    .first_or_fail()
+    .await?
+    .id;
+
+  app
+    .patch(format!("/api/orders/{}", order.id))
+    .acting_as(&staff)
+    .json(json!({"customer_id": customer_id}))
+    .await
+    .assert_ok()
+    .assert_json_path("customer.id", customer_id);
+
+  assert_eq!(Customer::find_or_fail(customer_id).await?.nickname, "Walk-in Customer");
+  assert_eq!(
+    CustomerOrder::find_or_fail(order.id).await?.customer_id,
+    Some(customer_id)
+  );
   Ok(())
 }

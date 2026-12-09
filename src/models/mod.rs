@@ -1,6 +1,7 @@
 mod customer;
 mod customer_order;
 mod customer_order_item;
+mod customer_order_payment;
 mod invoice;
 mod invoice_adjustment;
 mod invoice_item;
@@ -16,6 +17,7 @@ mod z_reading;
 pub use customer::{Customer, CustomerFactory};
 pub use customer_order::{CustomerOrder, CustomerOrderFactory};
 pub use customer_order_item::{CustomerOrderItem, CustomerOrderItemFactory};
+pub use customer_order_payment::CustomerOrderPayment;
 pub use invoice::{Invoice, InvoiceStatus};
 pub use invoice_adjustment::{InvoiceAdjustment, InvoiceAdjustmentType};
 pub use invoice_item::InvoiceItem;

@@ -4,7 +4,7 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 use laravel::session::StartSession;
 
-use crate::http::handlers::api::{billables, customer_orders, invoices, staffs, unimplemented, users};
+use crate::http::handlers::api::{billables, customer_orders, customers, invoices, staffs, users};
 use crate::http::handlers::authentication;
 
 pub fn routes(route: &mut Router) {
@@ -31,17 +31,20 @@ pub fn routes(route: &mut Router) {
         route.patch("/users/{id}", users::update);
         route.delete("/users/{id}", users::destroy);
 
-        route.get("/customers", unimplemented::collection);
-        route.post("/customers", unimplemented::collection);
-        route.patch("/customers/{id}", unimplemented::item);
+        route.get("/customers", customers::index);
+        route.post("/customers", customers::store);
 
         route.get("/orders", customer_orders::index);
         route.post("/orders", customer_orders::store);
         route.get("/orders/{id}", customer_orders::show);
+        route.patch("/orders/{id}", customer_orders::update);
         route.post("/orders/{id}/hold", customer_orders::hold);
         route.post("/orders/{id}/unhold", customer_orders::unhold);
+        route.post("/orders/{id}/items", customer_orders::add_item);
+        route.delete("/orders/{id}/items/{item_id}", customer_orders::remove_item);
         route.delete("/orders/{id}/items", customer_orders::clear_items);
 
+        route.get("/invoices", invoices::index);
         route.post("/invoices", invoices::store);
         route
           .post("/invoices/{id}/void", invoices::void)

@@ -1,106 +1,129 @@
-import { Head, Link } from "@inertiajs/react";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Head, Link } from '@inertiajs/react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api, ApiError } from "../../api/client";
-import type { PaginatedResponse } from "../../types/api";
-import { ariaKeyShortcuts, KeyLabel, type KeyTone, KeyTag, useHotkeys } from "./Hotkeys";
+import { api, ApiError } from '../../api/client';
+import type { PaginatedResponse } from '../../types/api';
+import { ariaKeyShortcuts, KeyLabel, type KeyTone, KeyTag, useHotkeys } from './Hotkeys';
 
-type ItemKind = "product" | "service" | "package";
-type Category = "All items" | "Products" | "Services" | "Packages";
-type ToastTone = "success" | "error" | "info";
-type PaymentMethod = "Cash" | "Card" | "E-wallet";
+type ItemKind = 'product' | 'service' | 'package';
+type Category = 'All items' | 'Products' | 'Services' | 'Packages';
+type ToastTone = 'success' | 'error' | 'info';
+type PaymentMethod = 'Cash' | 'Card' | 'E-wallet';
 
 interface CatalogItem {
-  id: number;
-  name: string;
-  price: number | string;
-  kind: ItemKind;
+    id: number;
+    name: string;
+    price: number | string;
+    kind: ItemKind;
 }
 
 interface CartLine extends CatalogItem {
-  quantity: number;
-  staff?: string;
+    quantity: number;
+    staff?: string;
+    staffId?: number;
+    orderItemId: number;
 }
 
 interface CatalogResponse {
-  products?: CatalogItem[];
-  services?: CatalogItem[];
-  packages?: CatalogItem[];
-  data?: CatalogItem[];
+    products?: CatalogItem[];
+    services?: CatalogItem[];
+    packages?: CatalogItem[];
+    data?: CatalogItem[];
 }
 
 interface Customer {
-  id?: number | string;
-  name: string;
-  phone?: string | null;
+    id?: number;
+    name: string;
 }
 
-interface CustomerResponse {
-  customers?: Customer[];
-  data?: Customer[];
+interface ApiCustomer {
+    id: number;
+    nickname: string;
+}
+
+interface OrderItem {
+    id: number;
+    payable_type: string;
+    payable_id: number;
+    quantity: number;
+    service_provider?: number | null;
+}
+
+interface CustomerOrder {
+    id: number;
+    customer_id?: number | null;
+    is_held: boolean;
+    completed_at?: string | null;
+    created_at: string;
+    items?: OrderItem[];
+    customer?: ApiCustomer | null;
+}
+
+interface ApiInvoice {
+    id: number;
+    serial_number: string;
+    created_at: string;
+    status: 'completed' | 'voided' | 'returned';
+    z_reading_id?: number | null;
+    net_amount_payable: number | string;
 }
 
 interface Staff {
-  id: number;
-  name: string;
+    id: number;
+    name: string;
 }
 
 interface Adjustment {
-  direction: "discount" | "surcharge";
-  amount: number;
-  reason: string;
+    direction: 'discount' | 'surcharge';
+    amount: number;
+    reason: string;
 }
 
 interface Payment {
-  method: PaymentMethod;
-  total: number;
-  tendered: number;
-  adjustment?: Adjustment;
+    method: PaymentMethod;
+    total: number;
+    tendered: number;
+    adjustment?: Adjustment;
 }
 
 /** A sale that was put on hold so it can be reopened later. */
-interface HeldOrder {
-  id: number;
-  number: number;
-  at: string;
-  customer?: Customer;
-  lines: CartLine[];
+interface HeldOrder extends CustomerOrder {
+    lines: CartLine[];
 }
 
 /** A completed sale, kept so today's sales can be printed. */
 interface SaleRecord {
-  id: number;
-  at: string;
-  customer?: string;
-  method: PaymentMethod;
-  total: number;
-  adjustment?: Adjustment;
-  lines: { name: string; quantity: number; price: number; staff?: string }[];
+    id: number;
+    serial_number: string;
+    created_at: string;
+    status: 'completed' | 'voided' | 'returned';
+    z_reading_id?: number | null;
+    total: number;
 }
 
 interface ToastState {
-  id: number;
-  tone: ToastTone;
-  title: string;
-  message?: string;
-  open: boolean;
+    id: number;
+    tone: ToastTone;
+    title: string;
+    message?: string;
+    open: boolean;
 }
 
-const categories: Category[] = ["All items", "Products", "Services", "Packages"];
+const categories: Category[] = ['All items', 'Products', 'Services', 'Packages'];
 const categoryKinds: Partial<Record<Category, ItemKind>> = {
-  Products: "product",
-  Services: "service",
-  Packages: "package",
+    Products: 'product',
+    Services: 'service',
+    Packages: 'package',
 };
 /** Letter hotkeys for the catalog tabs. They are ignored while typing in a field. */
 const categoryKeys: Record<Category, string> = {
-  "All items": "A",
-  Products: "P",
-  Services: "S",
-  Packages: "K",
+    'All items': 'A',
+    Products: 'P',
+    Services: 'S',
+    Packages: 'K',
 };
-const paymentMethods: PaymentMethod[] = ["Cash", "Card", "E-wallet"];
-const paymentKeys: Record<PaymentMethod, string> = { Cash: "F1", Card: "F2", "E-wallet": "F3" };
+const paymentMethods: PaymentMethod[] = ['Cash', 'Card', 'E-wallet'];
+const paymentKeys: Record<PaymentMethod, string> = { Cash: 'F1', Card: 'F2', 'E-wallet': 'F3' };
 
 /** Fixed row metrics so the number of rows that fit can be measured exactly. */
 const ROW_HEIGHT = 52; // px
@@ -113,150 +136,201 @@ const CART_ROW_GAP = 6; // px, matches space-y-1.5
 const MAX_PAGE_SIZE = 10; // hotkeys 1–9 and 0
 
 /** Height of one row of action tiles. */
-const ACTION_ROW_HEIGHT = "4.75rem";
+const ACTION_ROW_HEIGHT = '4.75rem';
 
-const HELD_KEY = "pos.heldOrders";
-const SALES_KEY = "pos.sales";
-
-const focusRing = "focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-[#8bab69]";
+const focusRing = 'focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-[#8bab69]';
 
 const kindPillStyles: Record<ItemKind, string> = {
-  product: "bg-[#e3eefb] text-[#1d4a7a]",
-  service: "bg-[#e1f3dc] text-[#2a5a27]",
-  package: "bg-[#f1e6fa] text-[#5a2a7c]",
+    product: 'bg-[#e3eefb] text-[#1d4a7a]',
+    service: 'bg-[#e1f3dc] text-[#2a5a27]',
+    package: 'bg-[#f1e6fa] text-[#5a2a7c]',
 };
 
-function Pill({ children, className = "", title }: { children: ReactNode; className?: string; title?: string }) {
-  return (
-    <span
-      title={title}
-      className={`inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full px-2 text-[11px] font-bold leading-none ${className}`}
-    >
-      {children}
-    </span>
-  );
+function Pill({ children, className = '', title }: { children: ReactNode; className?: string; title?: string }) {
+    return (
+        <span
+            title={title}
+            className={`inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full px-2 text-[11px] font-bold leading-none ${className}`}
+        >
+            {children}
+        </span>
+    );
 }
 
 function KindPill({ kind }: { kind: ItemKind }) {
-  return <Pill className={`capitalize ${kindPillStyles[kind]}`}>{kind}</Pill>;
+    return <Pill className={`capitalize ${kindPillStyles[kind]}`}>{kind}</Pill>;
 }
 
 function IdPill({ id }: { id: number | string }) {
-  return (
-    <Pill className="bg-[#edf0ed] tabular-nums text-[#526258]" title={`Item ID ${id}`}>
-      ID {id}
-    </Pill>
-  );
+    return (
+        <Pill className="bg-[#edf0ed] tabular-nums text-[#526258]" title={`Item ID ${id}`}>
+            ID {id}
+        </Pill>
+    );
 }
 
 function StaffPill({ staff }: { staff?: string }) {
-  return staff ? (
-    <span className="inline-flex h-5 min-w-0 items-center rounded-full bg-[#fff1cc] px-2 text-[11px] font-bold leading-none text-[#6b4a00]">
-      <span className="truncate">{staff}</span>
-    </span>
-  ) : (
-    <Pill className="border border-dashed border-[#c9cfca] text-[#8a968e]">Unassigned</Pill>
-  );
+    return staff ? (
+        <span className="inline-flex h-5 min-w-0 items-center rounded-full bg-[#fff1cc] px-2 text-[11px] font-bold leading-none text-[#6b4a00]">
+            <span className="truncate">{staff}</span>
+        </span>
+    ) : (
+        <Pill className="border border-dashed border-[#c9cfca] text-[#8a968e]">Unassigned</Pill>
+    );
 }
 
 function priceOf(item: CatalogItem) {
-  const price = typeof item.price === "number" ? item.price : Number(item.price);
-  return Number.isFinite(price) ? price : 0;
+    const price = typeof item.price === 'number' ? item.price : Number(item.price);
+    return Number.isFinite(price) ? price : 0;
 }
 
 function formatPrice(amount: number) {
-  return new Intl.NumberFormat("en-PH", {
-    style: "currency",
-    currency: "PHP",
-    maximumFractionDigits: 2,
-  }).format(amount);
+    return new Intl.NumberFormat('en-PH', {
+        style: 'currency',
+        currency: 'PHP',
+        maximumFractionDigits: 2,
+    }).format(amount);
 }
 
 function itemList(response: CatalogResponse, kind: ItemKind): CatalogItem[] {
-  const items = response.data ?? [];
+    const items = response.data ?? [];
 
-  return items.map((item) => ({ ...item, kind }));
-}
-
-function loadStored<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function saveStored(key: string, value: unknown) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* storage can be full or blocked; the sale still works in memory */
-  }
-}
-
-function nextOrderNumber(orders: HeldOrder[]) {
-  return Math.max(0, ...orders.map((order) => order.number)) + 1;
-}
-
-function individualCartLines(lines: CartLine[]) {
-  return lines.flatMap((line) =>
-    Array.from({ length: Math.max(0, Math.floor(line.quantity)) }, () => ({ ...line, quantity: 1 })),
-  );
+    return items.map((item) => ({ ...item, kind }));
 }
 
 function isToday(iso: string) {
-  return new Date(iso).toDateString() === new Date().toDateString();
+    return new Date(iso).toDateString() === new Date().toDateString();
 }
+
+function cartLinesFor(order: CustomerOrder, catalog: CatalogItem[], staffs: Staff[]): CartLine[] {
+    return (order.items ?? []).map((item) => {
+        const kind: ItemKind =
+            item.payable_type === 'product' ? 'product' : item.payable_type === 'service' ? 'service' : 'package';
+        const entry = catalog.find((candidate) => candidate.id === item.payable_id && candidate.kind === kind);
+        const staff = item.service_provider
+            ? staffs.find((candidate) => candidate.id === item.service_provider)
+            : undefined;
+
+        return {
+            ...(entry ?? { id: item.payable_id, name: `Unavailable ${kind} #${item.payable_id}`, price: 0, kind }),
+            quantity: item.quantity,
+            orderItemId: item.id,
+            staffId: item.service_provider ?? undefined,
+            staff: staff?.name ?? (item.service_provider ? `Staff #${item.service_provider}` : undefined),
+        };
+    });
+}
+
+function toHeldOrder(order: CustomerOrder, catalog: CatalogItem[], staffs: Staff[]): HeldOrder {
+    return { ...order, lines: cartLinesFor(order, catalog, staffs) };
+}
+
+function toSaleRecord(invoice: ApiInvoice): SaleRecord {
+    return {
+        id: invoice.id,
+        serial_number: invoice.serial_number,
+        created_at: invoice.created_at,
+        status: invoice.status,
+        z_reading_id: invoice.z_reading_id,
+        total: Number(invoice.net_amount_payable),
+    };
+}
+
+async function loadAllPages<T>(path: string, signal?: AbortSignal): Promise<T[]> {
+    const first = await api.get<PaginatedResponse<T>>(`${path}?per_page=100&page=1`, signal);
+    const pages = await Promise.all(
+        Array.from({ length: Math.max(0, first.last_page - 1) }, (_, index) =>
+            api.get<PaginatedResponse<T>>(`${path}?per_page=100&page=${index + 2}`, signal),
+        ),
+    );
+    return [first, ...pages].flatMap((page) => page.data);
+}
+
+async function loadTodaysInvoices(signal?: AbortSignal): Promise<SaleRecord[]> {
+    const today: SaleRecord[] = [];
+    let page = 1;
+    let lastPage = 1;
+
+    do {
+        const response = await api.get<PaginatedResponse<ApiInvoice>>(`/invoices?per_page=100&page=${page}`, signal);
+        lastPage = response.last_page;
+        const records = response.data.map(toSaleRecord);
+        today.push(...records.filter((record) => isToday(record.created_at)));
+        if (records.some((record) => !isToday(record.created_at))) break;
+        page += 1;
+    } while (page <= lastPage);
+
+    return today;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Kiosk guard: stops the browser from acting on its own shortcuts.           */
 /* -------------------------------------------------------------------------- */
 
 const BLOCKED_CTRL_KEYS = new Set([
-  "p", "s", "o", "u", "f", "g", "h", "j", "d", "e", "k", "l", "r", "b", "n", "t", "w",
-  "+", "-", "=", "0",
+    'p',
+    's',
+    'o',
+    'u',
+    'f',
+    'g',
+    'h',
+    'j',
+    'd',
+    'e',
+    'k',
+    'l',
+    'r',
+    'b',
+    'n',
+    't',
+    'w',
+    '+',
+    '-',
+    '=',
+    '0',
 ]);
 
 function useKioskGuard() {
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const key = event.key.toLowerCase();
-      const mod = event.ctrlKey || event.metaKey;
+    useEffect(() => {
+        function onKeyDown(event: KeyboardEvent) {
+            const key = event.key.toLowerCase();
+            const mod = event.ctrlKey || event.metaKey;
 
-      const block =
-        // Every function key, including F11 (fullscreen), F12 (devtools), F5 (reload), F1 (help), F3 (find), F6, F7 (caret browsing), F10
-        /^f([1-9]|1[0-2])$/.test(key) ||
-        // Back / forward / home
-        (event.altKey && ["arrowleft", "arrowright", "home"].includes(key)) ||
-        // Ctrl/Cmd shortcuts (print, save, find, zoom, reload, view-source, history, downloads, ...)
-        // Ctrl+A/C/V/X/Z/Y are left alone so text fields keep working.
-        (mod && BLOCKED_CTRL_KEYS.has(key)) ||
-        // Dev tools and hard reload
-        (mod && event.shiftKey && ["i", "j", "c", "r", "delete"].includes(key)) ||
-        // Menu key / Shift+F10 context menu
-        key === "contextmenu" ||
-        (event.shiftKey && key === "f10");
+            const block =
+                // Every function key, including F11 (fullscreen), F12 (devtools), F5 (reload), F1 (help), F3 (find), F6, F7 (caret browsing), F10
+                /^f([1-9]|1[0-2])$/.test(key) ||
+                // Back / forward / home
+                (event.altKey && ['arrowleft', 'arrowright', 'home'].includes(key)) ||
+                // Ctrl/Cmd shortcuts (print, save, find, zoom, reload, view-source, history, downloads, ...)
+                // Ctrl+A/C/V/X/Z/Y are left alone so text fields keep working.
+                (mod && BLOCKED_CTRL_KEYS.has(key)) ||
+                // Dev tools and hard reload
+                (mod && event.shiftKey && ['i', 'j', 'c', 'r', 'delete'].includes(key)) ||
+                // Menu key / Shift+F10 context menu
+                key === 'contextmenu' ||
+                (event.shiftKey && key === 'f10');
 
-      if (block) event.preventDefault();
-    }
+            if (block) event.preventDefault();
+        }
 
-    const stop = (event: Event) => event.preventDefault();
-    const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey) event.preventDefault(); // Ctrl+scroll / pinch zoom
-    };
+        const stop = (event: Event) => event.preventDefault();
+        const onWheel = (event: WheelEvent) => {
+            if (event.ctrlKey) event.preventDefault(); // Ctrl+scroll / pinch zoom
+        };
 
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    window.addEventListener("contextmenu", stop); // right-click menu
-    window.addEventListener("dragstart", stop);
-    window.addEventListener("wheel", onWheel, { passive: false });
+        window.addEventListener('keydown', onKeyDown, { capture: true });
+        window.addEventListener('contextmenu', stop); // right-click menu
+        window.addEventListener('dragstart', stop);
+        window.addEventListener('wheel', onWheel, { passive: false });
 
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, { capture: true });
-      window.removeEventListener("contextmenu", stop);
-      window.removeEventListener("dragstart", stop);
-      window.removeEventListener("wheel", onWheel);
-    };
-  }, []);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown, { capture: true });
+            window.removeEventListener('contextmenu', stop);
+            window.removeEventListener('dragstart', stop);
+            window.removeEventListener('wheel', onWheel);
+        };
+    }, []);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -264,54 +338,25 @@ function useKioskGuard() {
 /* -------------------------------------------------------------------------- */
 
 function escapeHtml(value: string) {
-  const map: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-  return value.replace(/[&<>"']/g, (character) => map[character]);
+    const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return value.replace(/[&<>"']/g, (character) => map[character]);
 }
 
 function buildDailyReport(sales: SaleRecord[], day: Date) {
-  const dateText = new Intl.DateTimeFormat("en-PH", { dateStyle: "full" }).format(day);
-  const timeFormat = new Intl.DateTimeFormat("en-PH", { timeStyle: "short" });
-  const grandTotal = sales.reduce((sum, sale) => sum + sale.total, 0);
+    const dateText = new Intl.DateTimeFormat('en-PH', { dateStyle: 'full' }).format(day);
+    const timeFormat = new Intl.DateTimeFormat('en-PH', { timeStyle: 'short' });
+    const grandTotal = sales.reduce((sum, sale) => sum + sale.total, 0);
 
-  const byMethod = paymentMethods
-    .map((method) => {
-      const rows = sales.filter((sale) => sale.method === method);
-      return { method, count: rows.length, total: rows.reduce((sum, sale) => sum + sale.total, 0) };
-    })
-    .filter((row) => row.count > 0);
-
-  const rows = sales
-    .map((sale) => {
-      const items = sale.lines
-        .map(
-          (line) =>
-            `<li><span>${line.quantity}× ${escapeHtml(line.name)}${line.staff ? `<span class="note"> · ${escapeHtml(line.staff)}</span>` : ""}</span><span class="num">${formatPrice(line.quantity * line.price)}</span></li>`,
-        )
-        .join("");
-      const adjustment = sale.adjustment
-        ? `<p class="note">${sale.adjustment.direction === "discount" ? "Discount" : "Surcharge"} ${formatPrice(
-          sale.adjustment.amount,
-        )} — ${escapeHtml(sale.adjustment.reason)}</p>`
-        : "";
-      return `<article class="sale">
-        <div class="sale-heading"><span>${timeFormat.format(new Date(sale.at))}</span><strong class="num">${formatPrice(sale.total)}</strong></div>
-        <p class="customer">${sale.customer ? escapeHtml(sale.customer) : "Walk-in"} · ${sale.method}</p>
-        <ul>${items}</ul>
-        ${adjustment}
+    const rows = sales
+        .map((sale) => {
+            return `<article class="sale">
+        <div class="sale-heading"><span>${timeFormat.format(new Date(sale.created_at))}</span><strong class="num">${formatPrice(sale.total)}</strong></div>
+        <p class="customer">Invoice #${escapeHtml(sale.serial_number)} · ${escapeHtml(sale.status)}</p>
       </article>`;
-    })
-    .join("");
+        })
+        .join('');
 
-  const methodRows = byMethod
-    .map(
-      (row) =>
-        `<li><span>${row.method} (${row.count} ${row.count === 1 ? "sale" : "sales"})</span><strong class="num">${formatPrice(
-          row.total,
-        )}</strong></li>`,
-    )
-    .join("");
-
-  return `<!doctype html>
+    return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Sales for ${escapeHtml(dateText)}</title>
 <style>
   @page { size: 58mm auto; margin: 2mm; }
@@ -336,30 +381,28 @@ function buildDailyReport(sales: SaleRecord[], day: Date) {
   <h1>Quarta point of sale · Today’s sales</h1>
   <p class="printed">${escapeHtml(dateText)}<br>Printed ${timeFormat.format(new Date())}</p>
   <section>${rows}</section>
-  <div class="total"><span>${sales.length} ${sales.length === 1 ? "sale" : "sales"}</span><span class="num">${formatPrice(
-    grandTotal,
+  <div class="total"><span>${sales.length} ${sales.length === 1 ? 'sale' : 'sales'}</span><span class="num">${formatPrice(
+      grandTotal,
   )}</span></div>
-  <h2>By payment method</h2>
-  <ul>${methodRows}</ul>
 </body></html>`;
 }
 
 function printHtml(html: string) {
-  const frame = document.createElement("iframe");
-  frame.setAttribute("aria-hidden", "true");
-  Object.assign(frame.style, { position: "fixed", right: "0", bottom: "0", width: "0", height: "0", border: "0" });
+    const frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    Object.assign(frame.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0' });
 
-  const cleanup = () => frame.remove();
-  frame.onload = () => {
-    const win = frame.contentWindow;
-    if (!win) return cleanup();
-    win.onafterprint = cleanup;
-    win.focus();
-    win.print();
-  };
-  frame.srcdoc = html;
-  document.body.appendChild(frame);
-  window.setTimeout(cleanup, 120_000); // safety net if the print dialog never reports back
+    const cleanup = () => frame.remove();
+    frame.onload = () => {
+        const win = frame.contentWindow;
+        if (!win) return cleanup();
+        win.onafterprint = cleanup;
+        win.focus();
+        win.print();
+    };
+    frame.srcdoc = html;
+    document.body.appendChild(frame);
+    window.setTimeout(cleanup, 120_000); // safety net if the print dialog never reports back
 }
 
 /* -------------------------------------------------------------------------- */
@@ -367,47 +410,47 @@ function printHtml(html: string) {
 /* -------------------------------------------------------------------------- */
 
 const toastStyles: Record<ToastTone, { panel: string; badge: string; icon: string }> = {
-  success: { panel: "bg-[#173b32] text-white", badge: "bg-[#d6f36a] text-[#173b32]", icon: "✓" },
-  error: { panel: "bg-[#8f2a1f] text-white", badge: "bg-white text-[#8f2a1f]", icon: "!" },
-  info: { panel: "bg-[#29332e] text-white", badge: "bg-[#e8f0e5] text-[#29332e]", icon: "i" },
+    success: { panel: 'bg-[#173b32] text-white', badge: 'bg-[#d6f36a] text-[#173b32]', icon: '✓' },
+    error: { panel: 'bg-[#8f2a1f] text-white', badge: 'bg-white text-[#8f2a1f]', icon: '!' },
+    info: { panel: 'bg-[#29332e] text-white', badge: 'bg-[#e8f0e5] text-[#29332e]', icon: 'i' },
 };
 
 function ToastPanel({ toast, onClose }: { toast?: ToastState; onClose: () => void }) {
-  const style = toast ? toastStyles[toast.tone] : undefined;
+    const style = toast ? toastStyles[toast.tone] : undefined;
 
-  return (
-    <div className="pointer-events-none fixed inset-x-0 top-0 z-[60] flex justify-center px-3 pt-3 sm:px-6 sm:pt-5">
-      {toast && style && (
-        <div
-          role={toast.tone === "error" ? "alert" : "status"}
-          aria-live={toast.tone === "error" ? "assertive" : "polite"}
-          className={`pointer-events-auto flex w-full max-w-2xl items-center gap-4 rounded-2xl border border-white/15 p-4 shadow-2xl ring-1 ring-black/10 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none sm:p-5 ${style.panel} ${
-            toast.open ? "translate-y-0 opacity-100" : "-translate-y-[150%] opacity-0"
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            className={`grid size-12 shrink-0 place-items-center rounded-xl text-2xl font-black ${style.badge}`}
-          >
-            {style.icon}
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-base font-bold leading-6 sm:text-lg">{toast.title}</p>
-            {toast.message && <p className="mt-0.5 text-sm leading-5 text-white/75">{toast.message}</p>}
-          </div>
-          <button
-            aria-keyshortcuts="Escape"
-            aria-label="Dismiss notification"
-            className={`grid size-11 shrink-0 place-items-center rounded-xl bg-white/10 text-xl font-semibold transition hover:bg-white/20 ${focusRing}`}
-            onClick={onClose}
-            type="button"
-          >
-            ×
-          </button>
+    return (
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-[60] flex justify-center px-3 pt-3 sm:px-6 sm:pt-5">
+            {toast && style && (
+                <div
+                    role={toast.tone === 'error' ? 'alert' : 'status'}
+                    aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
+                    className={`pointer-events-auto flex w-full max-w-2xl items-center gap-4 rounded-2xl border border-white/15 p-4 shadow-2xl ring-1 ring-black/10 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none sm:p-5 ${style.panel} ${
+                        toast.open ? 'translate-y-0 opacity-100' : '-translate-y-[150%] opacity-0'
+                    }`}
+                >
+                    <span
+                        aria-hidden="true"
+                        className={`grid size-12 shrink-0 place-items-center rounded-xl text-2xl font-black ${style.badge}`}
+                    >
+                        {style.icon}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                        <p className="text-base font-bold leading-6 sm:text-lg">{toast.title}</p>
+                        {toast.message && <p className="mt-0.5 text-sm leading-5 text-white/75">{toast.message}</p>}
+                    </div>
+                    <button
+                        aria-keyshortcuts="Escape"
+                        aria-label="Dismiss notification"
+                        className={`grid size-11 shrink-0 place-items-center rounded-xl bg-white/10 text-xl font-semibold transition hover:bg-white/20 ${focusRing}`}
+                        onClick={onClose}
+                        type="button"
+                    >
+                        ×
+                    </button>
+                </div>
+            )}
         </div>
-      )}
-    </div>
-  );
+    );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -415,134 +458,136 @@ function ToastPanel({ toast, onClose }: { toast?: ToastState; onClose: () => voi
 /* -------------------------------------------------------------------------- */
 
 function Modal({
-                 title,
-                 description,
-                 onClose,
-                 children,
-                 footer,
-               }: {
-  title: string;
-  description?: string;
-  onClose: () => void;
-  children: ReactNode;
-  footer: ReactNode;
+    title,
+    description,
+    onClose,
+    children,
+    footer,
+}: {
+    title: string;
+    description?: string;
+    onClose: () => void;
+    children: ReactNode;
+    footer: ReactNode;
 }) {
-  const [shown, setShown] = useState(false);
+    const [shown, setShown] = useState(false);
 
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setShown(true));
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    useEffect(() => {
+        const frame = requestAnimationFrame(() => setShown(true));
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
 
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
+        function onKey(event: KeyboardEvent) {
+            if (event.key === 'Escape') onClose();
+        }
+        window.addEventListener('keydown', onKey);
 
-    return () => {
-      cancelAnimationFrame(frame);
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
+        return () => {
+            cancelAnimationFrame(frame);
+            document.body.style.overflow = previousOverflow;
+            window.removeEventListener('keydown', onKey);
+        };
+    }, [onClose]);
 
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center p-3 sm:p-6">
-      <div
-        aria-hidden="true"
-        className={`absolute inset-0 bg-[#0c1812]/55 backdrop-blur-2xl backdrop-saturate-50 transition-opacity duration-300 motion-reduce:transition-none ${
-          shown ? "opacity-100" : "opacity-0"
-        }`}
-        onClick={onClose}
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className={`relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/40 bg-white shadow-[0_30px_90px_-20px_rgba(8,24,16,0.7)] transition-all duration-300 ease-out motion-reduce:transition-none ${
-          shown ? "translate-y-0 scale-100 opacity-100" : "translate-y-4 scale-95 opacity-0"
-        }`}
-      >
-        <div className="flex items-start justify-between gap-4 border-b border-[#edf0ed] px-5 py-4 sm:px-6 sm:py-5">
-          <div>
-            <h2 className="text-xl font-bold tracking-tight text-[#172a24]">{title}</h2>
-            {description && <p className="mt-1 text-sm leading-5 text-[#728078]">{description}</p>}
-          </div>
-          <button
-            aria-keyshortcuts="Escape"
-            aria-label="Close"
-            className={`grid size-11 shrink-0 place-items-center rounded-xl bg-[#f0f3f0] text-xl font-semibold text-[#526258] transition hover:bg-[#e6ece7] ${focusRing}`}
-            onClick={onClose}
-            type="button"
-          >
-            ×
-          </button>
+    return (
+        <div className="fixed inset-0 z-50 grid place-items-center p-3 sm:p-6">
+            <div
+                aria-hidden="true"
+                className={`absolute inset-0 bg-[#0c1812]/55 backdrop-blur-2xl backdrop-saturate-50 transition-opacity duration-300 motion-reduce:transition-none ${
+                    shown ? 'opacity-100' : 'opacity-0'
+                }`}
+                onClick={onClose}
+            />
+            <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={title}
+                className={`relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/40 bg-white shadow-[0_30px_90px_-20px_rgba(8,24,16,0.7)] transition-all duration-300 ease-out motion-reduce:transition-none ${
+                    shown ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-4 scale-95 opacity-0'
+                }`}
+            >
+                <div className="flex items-start justify-between gap-4 border-b border-[#edf0ed] px-5 py-4 sm:px-6 sm:py-5">
+                    <div>
+                        <h2 className="text-xl font-bold tracking-tight text-[#172a24]">{title}</h2>
+                        {description && <p className="mt-1 text-sm leading-5 text-[#728078]">{description}</p>}
+                    </div>
+                    <button
+                        aria-keyshortcuts="Escape"
+                        aria-label="Close"
+                        className={`grid size-11 shrink-0 place-items-center rounded-xl bg-[#f0f3f0] text-xl font-semibold text-[#526258] transition hover:bg-[#e6ece7] ${focusRing}`}
+                        onClick={onClose}
+                        type="button"
+                    >
+                        ×
+                    </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
+                <div className="flex flex-col-reverse gap-3 border-t border-[#edf0ed] bg-[#f7f9f7] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+                    {footer}
+                </div>
+            </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
-        <div className="flex flex-col-reverse gap-3 border-t border-[#edf0ed] bg-[#f7f9f7] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
-          {footer}
-        </div>
-      </div>
-    </div>
-  );
+    );
 }
 
-const directionKeys = { discount: "Alt+D", surcharge: "Alt+S" };
-const unitKeys = { amount: "Alt+A", percent: "Alt+P" };
+const directionKeys = { discount: 'Alt+D', surcharge: 'Alt+S' };
+const unitKeys = { amount: 'Alt+A', percent: 'Alt+P' };
 
 const fieldClass =
-  "h-14 w-full rounded-xl border-2 border-[#dce4dd] bg-[#f7f9f7] px-4 text-base font-medium outline-none transition placeholder:font-normal placeholder:text-[#97a198] focus:border-[#3f8062] focus:bg-white focus:ring-4 focus:ring-[#3f8062]/10";
+    'h-14 w-full rounded-xl border-2 border-[#dce4dd] bg-[#f7f9f7] px-4 text-base font-medium outline-none transition placeholder:font-normal placeholder:text-[#97a198] focus:border-[#3f8062] focus:bg-white focus:ring-4 focus:ring-[#3f8062]/10';
 const secondaryButton = `inline-flex min-h-14 items-center justify-center rounded-xl border-2 border-[#dce4dd] bg-white px-6 text-base font-bold text-[#40564a] transition hover:bg-[#f0f5ef] ${focusRing}`;
 const primaryButton = `inline-flex min-h-14 items-center justify-center rounded-xl bg-[#38734e] px-6 text-base font-bold text-white shadow-sm transition hover:bg-[#2f6543] disabled:cursor-not-allowed disabled:bg-[#9bad9d] disabled:shadow-none ${focusRing}`;
-const pagerButton = secondaryButton.replace("min-h-14", "min-h-11");
-const cartPagerButton = pagerButton.replace("px-6", "px-3");
+const pagerButton = secondaryButton.replace('min-h-14', 'min-h-11');
+const cartPagerButton = pagerButton.replace('px-6', 'px-3');
 
 function Segmented<T extends string>({
-                                       label,
-                                       options,
-                                       value,
-                                       onChange,
-                                       hotkeys,
-                                     }: {
-  label: string;
-  options: readonly T[];
-  value: T;
-  onChange: (value: T) => void;
-  hotkeys?: Partial<Record<T, string>>;
+    label,
+    options,
+    value,
+    onChange,
+    hotkeys,
+}: {
+    label: string;
+    options: readonly T[];
+    value: T;
+    onChange: (value: T) => void;
+    hotkeys?: Partial<Record<T, string>>;
 }) {
-  useHotkeys(
-    hotkeys
-      ? (Object.keys(hotkeys) as T[]).map((option) => ({
-        keys: hotkeys[option] as string,
-        onTrigger: () => onChange(option),
-      }))
-      : [],
-  );
+    useHotkeys(
+        hotkeys
+            ? (Object.keys(hotkeys) as T[]).map((option) => ({
+                  keys: hotkeys[option] as string,
+                  onTrigger: () => onChange(option),
+              }))
+            : [],
+    );
 
-  return (
-    <div role="group" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-2">
-      {options.map((option) => {
-        const active = value === option;
-        const hotkey = hotkeys?.[option];
-        return (
-          <button
-            key={option}
-            aria-keyshortcuts={hotkey ? ariaKeyShortcuts(hotkey) : undefined}
-            aria-pressed={active}
-            className={`min-h-12 rounded-xl px-3 text-sm font-semibold capitalize transition ${focusRing} ${
-              active ? "bg-[#173b32] text-white shadow-sm" : "bg-[#f0f3f0] text-[#526258] hover:bg-[#e6ece7]"
-            }`}
-            onClick={() => onChange(option)}
-            type="button"
-          >
-            <KeyLabel hotkey={hotkey} tone={active ? "onDark" : "onLight"}>
-              {option}
-            </KeyLabel>
-          </button>
-        );
-      })}
-    </div>
-  );
+    return (
+        <div role="group" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-2">
+            {options.map((option) => {
+                const active = value === option;
+                const hotkey = hotkeys?.[option];
+                return (
+                    <button
+                        key={option}
+                        aria-keyshortcuts={hotkey ? ariaKeyShortcuts(hotkey) : undefined}
+                        aria-pressed={active}
+                        className={`min-h-12 rounded-xl px-3 text-sm font-semibold capitalize transition ${focusRing} ${
+                            active
+                                ? 'bg-[#173b32] text-white shadow-sm'
+                                : 'bg-[#f0f3f0] text-[#526258] hover:bg-[#e6ece7]'
+                        }`}
+                        onClick={() => onChange(option)}
+                        type="button"
+                    >
+                        <KeyLabel hotkey={hotkey} tone={active ? 'onDark' : 'onLight'}>
+                            {option}
+                        </KeyLabel>
+                    </button>
+                );
+            })}
+        </div>
+    );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -550,144 +595,136 @@ function Segmented<T extends string>({
 /* -------------------------------------------------------------------------- */
 
 function CustomerModal({
-                         current,
-                         customers,
-                         onClose,
-                         onSelect,
-                       }: {
-  current?: Customer;
-  customers: Customer[];
-  onClose: () => void;
-  onSelect: (customer?: Customer) => void;
+    current,
+    customers,
+    onClose,
+    onSelect,
+}: {
+    current?: Customer;
+    customers: Customer[];
+    onClose: () => void;
+    onSelect: (customer?: Customer) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const searchRef = useRef<HTMLInputElement>(null);
+    const [query, setQuery] = useState('');
+    const [name, setName] = useState('');
+    const searchRef = useRef<HTMLInputElement>(null);
 
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return customers.slice(0, 6);
-    return customers
-      .filter((customer) => customer.name.toLowerCase().includes(q) || (customer.phone ?? "").includes(q))
-      .slice(0, 6);
-  }, [customers, query]);
+    const matches = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        if (!q) return customers.slice(0, 6);
+        return customers.filter((customer) => customer.name.toLowerCase().includes(q)).slice(0, 6);
+    }, [customers, query]);
 
-  function save() {
-    if (!name.trim()) return;
-    onSelect({ name: name.trim(), phone: phone.trim() || null });
-  }
+    function save() {
+        if (!name.trim()) return;
+        onSelect({ name: name.trim() });
+    }
 
-  useHotkeys([
-    { keys: "F8", onTrigger: save },
-    { keys: "F2", target: searchRef },
-    ...matches.map((customer, index) => ({ keys: `Alt+${index + 1}`, onTrigger: () => onSelect(customer) })),
-    ...(current ? [{ keys: "F6", onTrigger: () => onSelect(undefined) }] : []),
-  ]);
+    useHotkeys([
+        { keys: 'F8', onTrigger: save },
+        { keys: 'F2', target: searchRef },
+        ...matches.map((customer, index) => ({ keys: `Alt+${index + 1}`, onTrigger: () => onSelect(customer) })),
+        ...(current ? [{ keys: 'F6', onTrigger: () => onSelect(undefined) }] : []),
+    ]);
 
-  return (
-    <Modal
-      title="Add customer"
-      description="Attach a customer to this sale, or continue as a walk-in."
-      onClose={onClose}
-      footer={
-        <>
-          {current && (
-            <button
-              aria-keyshortcuts={ariaKeyShortcuts("F6")}
-              className={secondaryButton}
-              onClick={() => onSelect(undefined)}
-              type="button"
-            >
-              <KeyLabel hotkey="F6">Remove customer</KeyLabel>
-            </button>
-          )}
-          <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
-            <KeyLabel hotkey="Esc">Cancel</KeyLabel>
-          </button>
-          <button
-            aria-keyshortcuts={ariaKeyShortcuts("F8")}
-            className={primaryButton}
-            disabled={!name.trim()}
-            onClick={save}
-            type="button"
-          >
-            <KeyLabel hotkey="F8" tone="onDark">
-              Save new customer
-            </KeyLabel>
-          </button>
-        </>
-      }
-    >
-      <div className="space-y-6">
-        {customers.length > 0 && (
-          <section aria-label="Existing customers">
-            <label className="block">
-              <span className="text-sm font-semibold text-[#35483d]">Find a customer</span>
-              <span className="relative mt-2 block">
-                <input
-                  ref={searchRef}
-                  autoFocus
-                  aria-keyshortcuts={ariaKeyShortcuts("F2")}
-                  className={`${fieldClass} pr-16`}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search by name or phone"
-                  type="search"
-                  value={query}
-                />
-                <KeyTag className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2" value="F2" />
-              </span>
-            </label>
-            <ul className="mt-3 space-y-2">
-              {matches.length ? (
-                matches.map((customer, index) => (
-                  <li key={customer.id ?? customer.name}>
-                    <button
-                      className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-4 text-left transition hover:border-[#9dbb9e] hover:bg-[#f3f8f2] ${focusRing}`}
-                      aria-keyshortcuts={ariaKeyShortcuts(`Alt+${index + 1}`)}
-                      onClick={() => onSelect(customer)}
-                      type="button"
-                    >
-                      <span className="flex min-w-0 items-center gap-3">
-                        <KeyTag value={`Alt+${index + 1}`} />
-                        <span className="truncate font-semibold text-[#29382f]">{customer.name}</span>
-                      </span>
-                      <span className="text-sm tabular-nums text-[#89958c]">{customer.phone ?? ""}</span>
+    return (
+        <Modal
+            title="Add customer"
+            description="Attach a customer to this sale, or continue as a walk-in."
+            onClose={onClose}
+            footer={
+                <>
+                    {current && (
+                        <button
+                            aria-keyshortcuts={ariaKeyShortcuts('F6')}
+                            className={secondaryButton}
+                            onClick={() => onSelect(undefined)}
+                            type="button"
+                        >
+                            <KeyLabel hotkey="F6">Remove customer</KeyLabel>
+                        </button>
+                    )}
+                    <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+                        <KeyLabel hotkey="Esc">Cancel</KeyLabel>
                     </button>
-                  </li>
-                ))
-              ) : (
-                <li className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">
-                  No customer matches “{query}”. Add them below.
-                </li>
-              )}
-            </ul>
-          </section>
-        )}
+                    <button
+                        aria-keyshortcuts={ariaKeyShortcuts('F8')}
+                        className={primaryButton}
+                        disabled={!name.trim()}
+                        onClick={save}
+                        type="button"
+                    >
+                        <KeyLabel hotkey="F8" tone="onDark">
+                            Save new customer
+                        </KeyLabel>
+                    </button>
+                </>
+            }
+        >
+            <div className="space-y-6">
+                {customers.length > 0 && (
+                    <section aria-label="Existing customers">
+                        <label className="block">
+                            <span className="text-sm font-semibold text-[#35483d]">Find a customer</span>
+                            <span className="relative mt-2 block">
+                                <input
+                                    ref={searchRef}
+                                    autoFocus
+                                    aria-keyshortcuts={ariaKeyShortcuts('F2')}
+                                    className={`${fieldClass} pr-16`}
+                                    onChange={(event) => setQuery(event.target.value)}
+                                    placeholder="Search by name or phone"
+                                    type="search"
+                                    value={query}
+                                />
+                                <KeyTag
+                                    className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                                    value="F2"
+                                />
+                            </span>
+                        </label>
+                        <ul className="mt-3 space-y-2">
+                            {matches.length ? (
+                                matches.map((customer, index) => (
+                                    <li key={customer.id ?? customer.name}>
+                                        <button
+                                            className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-4 text-left transition hover:border-[#9dbb9e] hover:bg-[#f3f8f2] ${focusRing}`}
+                                            aria-keyshortcuts={ariaKeyShortcuts(`Alt+${index + 1}`)}
+                                            onClick={() => onSelect(customer)}
+                                            type="button"
+                                        >
+                                            <span className="flex min-w-0 items-center gap-3">
+                                                <KeyTag value={`Alt+${index + 1}`} />
+                                                <span className="truncate font-semibold text-[#29382f]">
+                                                    {customer.name}
+                                                </span>
+                                            </span>
+                                        </button>
+                                    </li>
+                                ))
+                            ) : (
+                                <li className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">
+                                    No customer matches “{query}”. Add them below.
+                                </li>
+                            )}
+                        </ul>
+                    </section>
+                )}
 
-        <section aria-label="New customer" className="space-y-3">
-          <h3 className="text-sm font-semibold text-[#35483d]">New customer</h3>
-          <input
-            autoFocus={customers.length === 0}
-            aria-label="Customer name"
-            className={fieldClass}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Full name"
-            value={name}
-          />
-          <input
-            aria-label="Customer phone"
-            className={fieldClass}
-            inputMode="tel"
-            onChange={(event) => setPhone(event.target.value)}
-            placeholder="Phone (optional)"
-            type="tel"
-            value={phone}
-          />
-        </section>
-      </div>
-    </Modal>
-  );
+                <section aria-label="New customer" className="space-y-3">
+                    <h3 className="text-sm font-semibold text-[#35483d]">New customer</h3>
+                    <input
+                        autoFocus={customers.length === 0}
+                        aria-label="Customer name"
+                        className={fieldClass}
+                        onChange={(event) => setName(event.target.value)}
+                        placeholder="Full name"
+                        value={name}
+                    />
+                </section>
+            </div>
+        </Modal>
+    );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -695,64 +732,69 @@ function CustomerModal({
 /* -------------------------------------------------------------------------- */
 
 function HeldOrdersModal({
-                           orders,
-                           hasCurrentSale,
-                           onClose,
-                           onOpen,
-                         }: {
-  orders: HeldOrder[];
-  hasCurrentSale: boolean;
-  onClose: () => void;
-  onOpen: (id: number) => void;
+    orders,
+    hasCurrentSale,
+    onClose,
+    onOpen,
+}: {
+    orders: HeldOrder[];
+    hasCurrentSale: boolean;
+    onClose: () => void;
+    onOpen: (id: number) => void;
 }) {
-  const timeFormat = new Intl.DateTimeFormat("en-PH", { timeStyle: "short" });
+    const timeFormat = new Intl.DateTimeFormat('en-PH', { timeStyle: 'short' });
 
-  // Keys 1–9 open the first nine orders in the list.
-  useHotkeys(orders.slice(0, 9).map((order, index) => ({ keys: String(index + 1), onTrigger: () => onOpen(order.id) })));
+    // Keys 1–9 open the first nine orders in the list.
+    useHotkeys(
+        orders.slice(0, 9).map((order, index) => ({ keys: String(index + 1), onTrigger: () => onOpen(order.id) })),
+    );
 
-  return (
-    <Modal
-      title="Open other order"
-      description={
-        hasCurrentSale
-          ? "Your current sale will be put on hold before the order you pick opens."
-          : "Pick a held order to continue it."
-      }
-      onClose={onClose}
-      footer={
-        <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
-          <KeyLabel hotkey="Esc">Cancel</KeyLabel>
-        </button>
-      }
-    >
-      <ul className="space-y-3">
-        {orders.map((order, index) => {
-          const units = order.lines.reduce((sum, line) => sum + line.quantity, 0);
-          const amount = order.lines.reduce((sum, line) => sum + priceOf(line) * line.quantity, 0);
-          return (
-            <li key={order.id}>
-              <button
-                aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
-                className={`flex min-h-20 w-full items-center gap-4 rounded-xl border-2 border-b-4 border-[#aebdb1] border-b-[#6f8a76] bg-[#f4f7f2] px-4 py-3 text-left transition hover:bg-white active:translate-y-[2px] active:border-b-2 ${focusRing}`}
-                onClick={() => onOpen(order.id)}
-                type="button"
-              >
-                {index < 9 && <KeyTag value={String(index + 1)} />}
-                <span className="min-w-0 flex-1">
-                  <span className="block font-bold text-[#172a24]">Order #{order.number}</span>
-                  <span className="block truncate text-sm text-[#40564a]">
-                    {order.customer ? order.customer.name : "Walk-in"} · {units} {units === 1 ? "item" : "items"} · held{" "}
-                    {timeFormat.format(new Date(order.at))}
-                  </span>
-                </span>
-                <span className="shrink-0 text-lg font-bold tabular-nums text-[#244b34]">{formatPrice(amount)}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </Modal>
-  );
+    return (
+        <Modal
+            title="Open other order"
+            description={
+                hasCurrentSale
+                    ? 'Your current sale will be put on hold before the order you pick opens.'
+                    : 'Pick a held order to continue it.'
+            }
+            onClose={onClose}
+            footer={
+                <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+                    <KeyLabel hotkey="Esc">Cancel</KeyLabel>
+                </button>
+            }
+        >
+            <ul className="space-y-3">
+                {orders.map((order, index) => {
+                    const units = order.lines.reduce((sum, line) => sum + line.quantity, 0);
+                    const amount = order.lines.reduce((sum, line) => sum + priceOf(line) * line.quantity, 0);
+                    return (
+                        <li key={order.id}>
+                            <button
+                                aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
+                                className={`flex min-h-20 w-full items-center gap-4 rounded-xl border-2 border-b-4 border-[#aebdb1] border-b-[#6f8a76] bg-[#f4f7f2] px-4 py-3 text-left transition hover:bg-white active:translate-y-[2px] active:border-b-2 ${focusRing}`}
+                                onClick={() => onOpen(order.id)}
+                                type="button"
+                            >
+                                {index < 9 && <KeyTag value={String(index + 1)} />}
+                                <span className="min-w-0 flex-1">
+                                    <span className="block font-bold text-[#172a24]">Order #{order.id}</span>
+                                    <span className="block truncate text-sm text-[#40564a]">
+                                        {order.customer ? order.customer.nickname : 'Walk-in'} · {units}{' '}
+                                        {units === 1 ? 'item' : 'items'} · held{' '}
+                                        {timeFormat.format(new Date(order.created_at))}
+                                    </span>
+                                </span>
+                                <span className="shrink-0 text-lg font-bold tabular-nums text-[#244b34]">
+                                    {formatPrice(amount)}
+                                </span>
+                            </button>
+                        </li>
+                    );
+                })}
+            </ul>
+        </Modal>
+    );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -760,247 +802,400 @@ function HeldOrdersModal({
 /* -------------------------------------------------------------------------- */
 
 function CheckoutModal({
-                         adjustable,
-                         customer,
-                         subtotal,
-                         onClose,
-                         onConfirm,
-                       }: {
-  adjustable: boolean;
-  customer?: Customer;
-  subtotal: number;
-  onClose: () => void;
-  onConfirm: (payment: Payment) => void;
+    adjustable,
+    customer,
+    subtotal,
+    processing,
+    error,
+    onClose,
+    onConfirm,
+}: {
+    adjustable: boolean;
+    customer?: Customer;
+    subtotal: number;
+    processing: boolean;
+    error?: string;
+    onClose: () => void;
+    onConfirm: (payment: Payment) => void;
 }) {
-  const [direction, setDirection] = useState<"discount" | "surcharge">("discount");
-  const [mode, setMode] = useState<"amount" | "percent">("amount");
-  const [value, setValue] = useState("");
-  const [reason, setReason] = useState("");
-  const [method, setMethod] = useState<PaymentMethod>("Cash");
-  const [tendered, setTendered] = useState("");
-  const cashRef = useRef<HTMLInputElement>(null);
-  const adjustValueRef = useRef<HTMLInputElement>(null);
-  const adjustReasonRef = useRef<HTMLInputElement>(null);
+    const [direction, setDirection] = useState<'discount' | 'surcharge'>('discount');
+    const [mode, setMode] = useState<'amount' | 'percent'>('amount');
+    const [value, setValue] = useState('');
+    const [reason, setReason] = useState('');
+    const [method, setMethod] = useState<PaymentMethod>('Cash');
+    const [tendered, setTendered] = useState('');
+    const cashRef = useRef<HTMLInputElement>(null);
+    const adjustValueRef = useRef<HTMLInputElement>(null);
+    const adjustReasonRef = useRef<HTMLInputElement>(null);
 
-  const numericValue = Number(value);
-  const rawAdjustment = mode === "percent" ? (subtotal * numericValue) / 100 : numericValue;
-  const adjustmentAmount = adjustable && Number.isFinite(rawAdjustment) && rawAdjustment > 0 ? rawAdjustment : 0;
-  const signedAdjustment = direction === "discount" ? -adjustmentAmount : adjustmentAmount;
-  const total = Math.max(0, Math.round((subtotal + signedAdjustment) * 100) / 100);
+    const numericValue = Number(value);
+    const rawAdjustment = mode === 'percent' ? (subtotal * numericValue) / 100 : numericValue;
+    const adjustmentAmount = adjustable && Number.isFinite(rawAdjustment) && rawAdjustment > 0 ? rawAdjustment : 0;
+    const signedAdjustment = direction === 'discount' ? -adjustmentAmount : adjustmentAmount;
+    const total = Math.max(0, Math.round((subtotal + signedAdjustment) * 100) / 100);
 
-  const adjustmentError = !adjustable
-    ? undefined
-    : adjustmentAmount <= 0
-      ? "Enter the adjustment amount."
-      : direction === "discount" && adjustmentAmount > subtotal
-        ? "A discount can’t be more than the subtotal."
-        : !reason.trim()
-          ? "Add a reason for the adjustment."
-          : undefined;
+    const adjustmentError = !adjustable
+        ? undefined
+        : adjustmentAmount <= 0
+          ? 'Enter the adjustment amount.'
+          : direction === 'discount' && adjustmentAmount > subtotal
+            ? 'A discount can’t be more than the subtotal.'
+            : !reason.trim()
+              ? 'Add a reason for the adjustment.'
+              : undefined;
 
-  const tenderedAmount = method === "Cash" ? Number(tendered) : total;
-  const change = method === "Cash" ? Math.max(0, tenderedAmount - total) : 0;
-  const paymentError =
-    method === "Cash" && !(tenderedAmount >= total && tendered !== "") ? "Cash received must cover the total." : undefined;
-  const canConfirm = !adjustmentError && !paymentError;
+    const tenderedAmount = method === 'Cash' ? Number(tendered) : total;
+    const change = method === 'Cash' ? Math.max(0, tenderedAmount - total) : 0;
+    const paymentError =
+        method === 'Cash' && !(tenderedAmount >= total && tendered !== '')
+            ? 'Cash received must cover the total.'
+            : undefined;
+    const canConfirm = !adjustmentError && !paymentError;
 
-  const quickCash = useMemo(() => {
-    const roundUp = (step: number) => Math.ceil(total / step) * step;
-    return Array.from(new Set([total, roundUp(100), roundUp(500), roundUp(1000)]))
-      .filter((amount) => amount > 0)
-      .slice(0, 4);
-  }, [total]);
+    const quickCash = useMemo(() => {
+        const roundUp = (step: number) => Math.ceil(total / step) * step;
+        return Array.from(new Set([total, roundUp(100), roundUp(500), roundUp(1000)]))
+            .filter((amount) => amount > 0)
+            .slice(0, 4);
+    }, [total]);
 
-  function confirm() {
-    if (!canConfirm) return;
-    onConfirm({
-      method,
-      total,
-      tendered: tenderedAmount,
-      adjustment: adjustable ? { direction, amount: adjustmentAmount, reason: reason.trim() } : undefined,
-    });
-  }
+    function confirm() {
+        if (!canConfirm || processing) return;
+        onConfirm({
+            method,
+            total,
+            tendered: tenderedAmount,
+            adjustment: adjustable ? { direction, amount: adjustmentAmount, reason: reason.trim() } : undefined,
+        });
+    }
 
-  useHotkeys([
-    { keys: "F8", onTrigger: confirm },
-    { keys: "F4", target: cashRef },
-    ...(adjustable
-      ? [
-          { keys: "F5", target: adjustValueRef },
-          { keys: "F6", target: adjustReasonRef },
-        ]
-      : []),
-    ...(method === "Cash"
-      ? quickCash.map((amount, index) => ({
-        keys: `Shift+${index + 1}`,
-        onTrigger: () => setTendered(String(amount)),
-      }))
-      : []),
-  ]);
+    useHotkeys([
+        { keys: 'F8', onTrigger: confirm },
+        { keys: 'F4', target: cashRef },
+        ...(adjustable
+            ? [
+                  { keys: 'F5', target: adjustValueRef },
+                  { keys: 'F6', target: adjustReasonRef },
+              ]
+            : []),
+        ...(method === 'Cash'
+            ? quickCash.map((amount, index) => ({
+                  keys: `Shift+${index + 1}`,
+                  onTrigger: () => setTendered(String(amount)),
+              }))
+            : []),
+    ]);
 
-  return (
-    <Modal
-      title={adjustable ? "Adjustment checkout" : "Checkout"}
-      description={
-        adjustable
-          ? "Apply a discount or surcharge, then take payment."
-          : customer
-            ? `Take payment for ${customer.name}.`
-            : "Take payment for this walk-in sale."
-      }
-      onClose={onClose}
-      footer={
-        <>
-          <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
-            <KeyLabel hotkey="Esc">Cancel</KeyLabel>
-          </button>
-          <button
-            aria-keyshortcuts={ariaKeyShortcuts("F8")}
-            className={primaryButton}
-            disabled={!canConfirm}
-            onClick={confirm}
-            type="button"
-          >
-            <KeyLabel hotkey="F8" tone="onDark">
-              Charge {formatPrice(total)}
-            </KeyLabel>
-          </button>
-        </>
-      }
-    >
-      <div className="space-y-6">
-        {adjustable && (
-          <section aria-label="Adjustment" className="space-y-3">
-            <Segmented
-              label="Adjustment type"
-              options={["discount", "surcharge"] as const}
-              value={direction}
-              onChange={setDirection}
-              hotkeys={directionKeys}
-            />
-            <Segmented
-              label="Adjustment unit"
-              options={["amount", "percent"] as const}
-              value={mode}
-              onChange={setMode}
-              hotkeys={unitKeys}
-            />
-            <span className="relative block">
-              <input
-                ref={adjustValueRef}
-                autoFocus
-                aria-describedby={adjustmentError && value !== "" ? "adjustment-error" : undefined}
-                aria-invalid={Boolean(adjustmentError) && value !== ""}
-                aria-keyshortcuts={ariaKeyShortcuts("F5")}
-                aria-label={mode === "percent" ? "Adjustment percent" : "Adjustment amount"}
-                className={`${fieldClass} pr-16 tabular-nums`}
-                inputMode="decimal"
-                min="0"
-                onChange={(event) => setValue(event.target.value)}
-                placeholder={mode === "percent" ? "Percent, e.g. 10" : "Amount in PHP, e.g. 150"}
-                type="number"
-                value={value}
-              />
-              <KeyTag className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2" value="F3" />
-            </span>
-            <span className="relative block">
-              <input
-                ref={adjustReasonRef}
-                aria-describedby={adjustmentError && value !== "" ? "adjustment-error" : undefined}
-                aria-invalid={Boolean(adjustmentError) && value !== "" && !reason.trim()}
-                aria-keyshortcuts={ariaKeyShortcuts("F6")}
-                aria-label="Reason for adjustment"
-                className={`${fieldClass} pr-16`}
-                onChange={(event) => setReason(event.target.value)}
-                placeholder="Reason (e.g. loyalty discount)"
-                value={reason}
-              />
-              <KeyTag className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2" value="F6" />
-            </span>
-            {adjustmentError && value !== "" && (
-              <p className="text-sm font-medium text-amber-700" id="adjustment-error" role="alert">
-                {adjustmentError}
-              </p>
-            )}
-          </section>
-        )}
+    return (
+        <Modal
+            title={adjustable ? 'Adjustment checkout' : 'Checkout'}
+            description={
+                adjustable
+                    ? 'Apply a discount or surcharge, then take payment.'
+                    : customer
+                      ? `Take payment for ${customer.name}.`
+                      : 'Take payment for this walk-in sale.'
+            }
+            onClose={onClose}
+            footer={
+                <>
+                    <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+                        <KeyLabel hotkey="Esc">Cancel</KeyLabel>
+                    </button>
+                    <button
+                        aria-keyshortcuts={ariaKeyShortcuts('F8')}
+                        className={primaryButton}
+                        disabled={!canConfirm || processing}
+                        onClick={confirm}
+                        type="button"
+                    >
+                        <KeyLabel hotkey="F8" tone="onDark">
+                            {processing ? 'Saving invoice…' : `Charge ${formatPrice(total)}`}
+                        </KeyLabel>
+                    </button>
+                </>
+            }
+        >
+            <div className="space-y-6">
+                {error && (
+                    <p className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">
+                        {error}
+                    </p>
+                )}
+                {adjustable && (
+                    <section aria-label="Adjustment" className="space-y-3">
+                        <Segmented
+                            label="Adjustment type"
+                            options={['discount', 'surcharge'] as const}
+                            value={direction}
+                            onChange={setDirection}
+                            hotkeys={directionKeys}
+                        />
+                        <Segmented
+                            label="Adjustment unit"
+                            options={['amount', 'percent'] as const}
+                            value={mode}
+                            onChange={setMode}
+                            hotkeys={unitKeys}
+                        />
+                        <span className="relative block">
+                            <input
+                                ref={adjustValueRef}
+                                autoFocus
+                                aria-describedby={adjustmentError && value !== '' ? 'adjustment-error' : undefined}
+                                aria-invalid={Boolean(adjustmentError) && value !== ''}
+                                aria-keyshortcuts={ariaKeyShortcuts('F5')}
+                                aria-label={mode === 'percent' ? 'Adjustment percent' : 'Adjustment amount'}
+                                className={`${fieldClass} pr-16 tabular-nums`}
+                                inputMode="decimal"
+                                min="0"
+                                onChange={(event) => setValue(event.target.value)}
+                                placeholder={mode === 'percent' ? 'Percent, e.g. 10' : 'Amount in PHP, e.g. 150'}
+                                type="number"
+                                value={value}
+                            />
+                            <KeyTag
+                                className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                                value="F3"
+                            />
+                        </span>
+                        <span className="relative block">
+                            <input
+                                ref={adjustReasonRef}
+                                aria-describedby={adjustmentError && value !== '' ? 'adjustment-error' : undefined}
+                                aria-invalid={Boolean(adjustmentError) && value !== '' && !reason.trim()}
+                                aria-keyshortcuts={ariaKeyShortcuts('F6')}
+                                aria-label="Reason for adjustment"
+                                className={`${fieldClass} pr-16`}
+                                onChange={(event) => setReason(event.target.value)}
+                                placeholder="Reason (e.g. loyalty discount)"
+                                value={reason}
+                            />
+                            <KeyTag
+                                className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                                value="F6"
+                            />
+                        </span>
+                        {adjustmentError && value !== '' && (
+                            <p className="text-sm font-medium text-amber-700" id="adjustment-error" role="alert">
+                                {adjustmentError}
+                            </p>
+                        )}
+                    </section>
+                )}
 
-        <section aria-label="Payment method" className="space-y-3">
-          <h3 className="text-sm font-semibold text-[#35483d]">Payment method</h3>
-          <Segmented
-            label="Payment method"
-            options={paymentMethods}
-            value={method}
-            onChange={setMethod}
-            hotkeys={paymentKeys}
-          />
-          {method === "Cash" && (
-            <>
-              <span className="relative block">
+                <section aria-label="Payment method" className="space-y-3">
+                    <h3 className="text-sm font-semibold text-[#35483d]">Payment method</h3>
+                    <Segmented
+                        label="Payment method"
+                        options={paymentMethods}
+                        value={method}
+                        onChange={setMethod}
+                        hotkeys={paymentKeys}
+                    />
+                    {method === 'Cash' && (
+                        <>
+                            <span className="relative block">
+                                <input
+                                    ref={cashRef}
+                                    autoFocus={!adjustable}
+                                    aria-keyshortcuts={ariaKeyShortcuts('F4')}
+                                    aria-label="Cash received"
+                                    className={`${fieldClass} pr-16 tabular-nums`}
+                                    inputMode="decimal"
+                                    min="0"
+                                    onChange={(event) => setTendered(event.target.value)}
+                                    placeholder="Cash received"
+                                    type="number"
+                                    value={tendered}
+                                />
+                                <KeyTag
+                                    className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                                    value="F4"
+                                />
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                                {quickCash.map((amount, index) => (
+                                    <button
+                                        key={amount}
+                                        aria-keyshortcuts={ariaKeyShortcuts(`Shift+${index + 1}`)}
+                                        className={`min-h-11 rounded-lg bg-[#edf3e9] px-4 text-sm font-bold tabular-nums text-[#40564a] transition hover:bg-[#e0ebdb] ${focusRing}`}
+                                        onClick={() => setTendered(String(amount))}
+                                        type="button"
+                                    >
+                                        <KeyLabel hotkey={`Shift+${index + 1}`}>{formatPrice(amount)}</KeyLabel>
+                                    </button>
+                                ))}
+                            </div>
+                        </>
+                    )}
+                </section>
+
+                <section aria-label="Summary" className="rounded-2xl bg-[#e8f0e6] p-5">
+                    <div className="mb-3 flex items-center justify-between gap-3 border-b border-[#cfddce] pb-3 text-sm">
+                        <span className="font-medium text-[#58705c]">Customer</span>
+                        <span className="truncate font-bold text-[#173b32]">
+                            {customer ? customer.name : 'Walk-in'}
+                        </span>
+                    </div>
+                    <div className="flex items-center justify-between text-sm font-medium text-[#58705c]">
+                        <span>Subtotal</span>
+                        <span className="tabular-nums">{formatPrice(subtotal)}</span>
+                    </div>
+                    {adjustable && adjustmentAmount > 0 && (
+                        <div className="mt-2 flex items-center justify-between text-sm font-medium text-[#58705c]">
+                            <span className="capitalize">{direction}</span>
+                            <span className="tabular-nums">
+                                {direction === 'discount' ? '−' : '+'}
+                                {formatPrice(adjustmentAmount)}
+                            </span>
+                        </div>
+                    )}
+                    <div className="mt-3 flex items-end justify-between border-t border-[#cfddce] pt-3">
+                        <span className="text-sm font-bold text-[#36513b]">Total due</span>
+                        <span className="text-3xl font-bold tracking-tight tabular-nums text-[#244b34]">
+                            {formatPrice(total)}
+                        </span>
+                    </div>
+                    {method === 'Cash' && tendered !== '' && (
+                        <div className="mt-3 flex items-center justify-between text-sm font-semibold text-[#36513b]">
+                            <span>Change</span>
+                            <span className="tabular-nums">{formatPrice(change)}</span>
+                        </div>
+                    )}
+                </section>
+            </div>
+        </Modal>
+    );
+}
+
+function VoidInvoiceModal({
+    invoice,
+    processing,
+    error,
+    onClose,
+    onConfirm,
+}: {
+    invoice: SaleRecord;
+    processing: boolean;
+    error?: string;
+    onClose: () => void;
+    onConfirm: (details: { manager_employee_id: string; manager_pin: string; reason: string }) => void;
+}) {
+    const [managerEmployeeId, setManagerEmployeeId] = useState('');
+    const [managerPin, setManagerPin] = useState('');
+    const [reason, setReason] = useState('');
+
+    function confirm() {
+        if (!managerEmployeeId.trim() || !managerPin || !reason.trim() || processing) return;
+        onConfirm({
+            manager_employee_id: managerEmployeeId.trim(),
+            manager_pin: managerPin,
+            reason: reason.trim(),
+        });
+    }
+
+    useHotkeys([{ keys: 'F8', onTrigger: confirm }]);
+
+    return (
+        <Modal
+            title={`Void invoice #${invoice.serial_number}`}
+            description="Voiding requires a manager PIN and is available only before today's Z-Reading."
+            onClose={onClose}
+            footer={
+                <>
+                    <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+                        Cancel
+                    </button>
+                    <button
+                        aria-keyshortcuts={ariaKeyShortcuts('F8')}
+                        className={primaryButton}
+                        disabled={processing || !managerEmployeeId.trim() || !managerPin || !reason.trim()}
+                        onClick={confirm}
+                        type="button"
+                    >
+                        <KeyLabel hotkey="F8" tone="onDark">
+                            {processing ? 'Saving void…' : 'Void invoice'}
+                        </KeyLabel>
+                    </button>
+                </>
+            }
+        >
+            <div className="space-y-3">
+                <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    This will preserve the invoice and create a separately numbered void adjustment.
+                </p>
+                {error && (
+                    <p className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">
+                        {error}
+                    </p>
+                )}
                 <input
-                  ref={cashRef}
-                  autoFocus={!adjustable}
-                  aria-keyshortcuts={ariaKeyShortcuts("F4")}
-                  aria-label="Cash received"
-                  className={`${fieldClass} pr-16 tabular-nums`}
-                  inputMode="decimal"
-                  min="0"
-                  onChange={(event) => setTendered(event.target.value)}
-                  placeholder="Cash received"
-                  type="number"
-                  value={tendered}
+                    aria-label="Manager employee ID"
+                    autoComplete="username"
+                    className={fieldClass}
+                    onChange={(event) => setManagerEmployeeId(event.target.value)}
+                    placeholder="Manager employee ID"
+                    value={managerEmployeeId}
                 />
-                <KeyTag className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2" value="F4" />
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {quickCash.map((amount, index) => (
-                  <button
-                    key={amount}
-                    aria-keyshortcuts={ariaKeyShortcuts(`Shift+${index + 1}`)}
-                    className={`min-h-11 rounded-lg bg-[#edf3e9] px-4 text-sm font-bold tabular-nums text-[#40564a] transition hover:bg-[#e0ebdb] ${focusRing}`}
-                    onClick={() => setTendered(String(amount))}
-                    type="button"
-                  >
-                    <KeyLabel hotkey={`Shift+${index + 1}`}>{formatPrice(amount)}</KeyLabel>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </section>
+                <input
+                    aria-label="Manager PIN"
+                    autoComplete="current-password"
+                    className={fieldClass}
+                    inputMode="numeric"
+                    onChange={(event) => setManagerPin(event.target.value)}
+                    placeholder="Manager PIN"
+                    type="password"
+                    value={managerPin}
+                />
+                <textarea
+                    aria-label="Reason for void"
+                    className={`${fieldClass} h-28 py-3`}
+                    onChange={(event) => setReason(event.target.value)}
+                    placeholder="Reason for void"
+                    value={reason}
+                />
+            </div>
+        </Modal>
+    );
+}
 
-        <section aria-label="Summary" className="rounded-2xl bg-[#e8f0e6] p-5">
-          <div className="mb-3 flex items-center justify-between gap-3 border-b border-[#cfddce] pb-3 text-sm">
-            <span className="font-medium text-[#58705c]">Customer</span>
-            <span className="truncate font-bold text-[#173b32]">{customer ? customer.name : "Walk-in"}</span>
-          </div>
-          <div className="flex items-center justify-between text-sm font-medium text-[#58705c]">
-            <span>Subtotal</span>
-            <span className="tabular-nums">{formatPrice(subtotal)}</span>
-          </div>
-          {adjustable && adjustmentAmount > 0 && (
-            <div className="mt-2 flex items-center justify-between text-sm font-medium text-[#58705c]">
-              <span className="capitalize">{direction}</span>
-              <span className="tabular-nums">
-                {direction === "discount" ? "−" : "+"}
-                {formatPrice(adjustmentAmount)}
-              </span>
-            </div>
-          )}
-          <div className="mt-3 flex items-end justify-between border-t border-[#cfddce] pt-3">
-            <span className="text-sm font-bold text-[#36513b]">Total due</span>
-            <span className="text-3xl font-bold tracking-tight tabular-nums text-[#244b34]">{formatPrice(total)}</span>
-          </div>
-          {method === "Cash" && tendered !== "" && (
-            <div className="mt-3 flex items-center justify-between text-sm font-semibold text-[#36513b]">
-              <span>Change</span>
-              <span className="tabular-nums">{formatPrice(change)}</span>
-            </div>
-          )}
-        </section>
-      </div>
-    </Modal>
-  );
+function VoidInvoicePicker({
+    invoices,
+    onClose,
+    onSelect,
+}: {
+    invoices: SaleRecord[];
+    onClose: () => void;
+    onSelect: (invoice: SaleRecord) => void;
+}) {
+    return (
+        <Modal
+            title="Select invoice to void"
+            description="Only completed invoices from today that are not included in a Z-Reading can be voided."
+            onClose={onClose}
+            footer={
+                <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+                    Cancel
+                </button>
+            }
+        >
+            <ul className="space-y-2">
+                {invoices.map((invoice) => (
+                    <li key={invoice.id}>
+                        <button
+                            className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-4 text-left transition hover:border-[#9dbb9e] hover:bg-[#f3f8f2] ${focusRing}`}
+                            onClick={() => onSelect(invoice)}
+                            type="button"
+                        >
+                            <span className="font-semibold text-[#29382f]">Invoice #{invoice.serial_number}</span>
+                            <span className="font-bold tabular-nums text-[#315b45]">{formatPrice(invoice.total)}</span>
+                        </button>
+                    </li>
+                ))}
+            </ul>
+        </Modal>
+    );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1011,1238 +1206,1538 @@ function CheckoutModal({
 /*   unavailable → flat, dashed outline, dim text, and the reason written out  */
 /* -------------------------------------------------------------------------- */
 
-type TileTone = "neutral" | "warning" | "danger" | "primary";
+type TileTone = 'neutral' | 'warning' | 'danger' | 'primary';
 
 interface ActionTileConfig {
-  id: string;
-  label: string;
-  /** Secondary line under the label (shown when the tile is ready). */
-  hint?: string;
-  /** Key that triggers the tile, e.g. "F9" or "H". Shown as a tag on the tile. */
-  hotkey?: string;
-  /** 1-based grid cell. rowSpan/colSpan let a tile cover several cells. */
-  cell: { row: number; col: number; rowSpan?: number; colSpan?: number };
-  tone: TileTone;
-  disabled?: boolean;
-  /** Shown on the tile in place of the hint while it is unavailable. */
-  disabledReason?: string;
-  onTrigger: () => void;
+    id: string;
+    label: string;
+    /** Secondary line under the label (shown when the tile is ready). */
+    hint?: string;
+    /** Key that triggers the tile, e.g. "F9" or "H". Shown as a tag on the tile. */
+    hotkey?: string;
+    /** 1-based grid cell. rowSpan/colSpan let a tile cover several cells. */
+    cell: { row: number; col: number; rowSpan?: number; colSpan?: number };
+    tone: TileTone;
+    disabled?: boolean;
+    /** Shown on the tile in place of the hint while it is unavailable. */
+    disabledReason?: string;
+    onTrigger: () => void;
 }
 
 /** Size of the action grid. Cells that no action claims render as empty slots. */
 const ACTION_GRID = { columns: 4, rows: 3 };
 
 const tileClasses: Record<TileTone, { ready: string; tag: KeyTone }> = {
-  neutral: {
-    ready: "border-[#c8d5ca] border-b-[#7f9886] bg-[#eef3ec] text-[#10241b] hover:bg-white",
-    tag: "onLight",
-  },
-  warning: {
-    ready: "border-[#f3d27a] border-b-[#a87a1c] bg-[#ffe08a] text-[#352500] hover:bg-[#ffeaa8]",
-    tag: "onLight",
-  },
-  danger: {
-    ready: "border-[#f2c1b8] border-b-[#a9483a] bg-[#ffd9d2] text-[#4f0f07] hover:bg-[#ffe8e3]",
-    tag: "onLight",
-  },
-  primary: {
-    ready: "border-[#e6f9a0] border-b-[#7f9d22] bg-[#d6f36a] text-[#0f261c] hover:bg-[#e4fa8c]",
-    tag: "onAccent",
-  },
+    neutral: {
+        ready: 'border-[#c8d5ca] border-b-[#7f9886] bg-[#eef3ec] text-[#10241b] hover:bg-white',
+        tag: 'onLight',
+    },
+    warning: {
+        ready: 'border-[#f3d27a] border-b-[#a87a1c] bg-[#ffe08a] text-[#352500] hover:bg-[#ffeaa8]',
+        tag: 'onLight',
+    },
+    danger: {
+        ready: 'border-[#f2c1b8] border-b-[#a9483a] bg-[#ffd9d2] text-[#4f0f07] hover:bg-[#ffe8e3]',
+        tag: 'onLight',
+    },
+    primary: {
+        ready: 'border-[#e6f9a0] border-b-[#7f9d22] bg-[#d6f36a] text-[#0f261c] hover:bg-[#e4fa8c]',
+        tag: 'onAccent',
+    },
 };
 
-const tileUnavailable = "cursor-not-allowed border-2 border-dashed border-white/35 bg-transparent text-[#b9c2bb]";
+const tileUnavailable = 'cursor-not-allowed border-2 border-dashed border-white/35 bg-transparent text-[#b9c2bb]';
 
 function ActionTile({ action, hotkeysEnabled }: { action: ActionTileConfig; hotkeysEnabled: boolean }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const [pressed, setPressed] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  const { row, col, rowSpan = 1, colSpan = 1 } = action.cell;
-  const style = tileClasses[action.tone];
-  const large = rowSpan > 1;
-  const hint = action.disabled ? action.disabledReason : action.hint;
+    const ref = useRef<HTMLButtonElement>(null);
+    const [pressed, setPressed] = useState(false);
+    const timer = useRef<number | undefined>(undefined);
+    const { row, col, rowSpan = 1, colSpan = 1 } = action.cell;
+    const style = tileClasses[action.tone];
+    const large = rowSpan > 1;
+    const hint = action.disabled ? action.disabledReason : action.hint;
 
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+    useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  // The hotkey clicks the tile's own button, so keyboard and touch share one code path.
-  useHotkeys(
-    action.hotkey
-      ? [
-        {
-          keys: action.hotkey,
-          target: ref,
-          onTrigger: () => {
-            if (action.disabled) return;
-            setPressed(true);
-            window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => setPressed(false), 160);
-          },
-        },
-      ]
-      : [],
-    hotkeysEnabled,
-  );
+    // The hotkey clicks the tile's own button, so keyboard and touch share one code path.
+    useHotkeys(
+        action.hotkey
+            ? [
+                  {
+                      keys: action.hotkey,
+                      target: ref,
+                      onTrigger: () => {
+                          if (action.disabled) return;
+                          setPressed(true);
+                          window.clearTimeout(timer.current);
+                          timer.current = window.setTimeout(() => setPressed(false), 160);
+                      },
+                  },
+              ]
+            : [],
+        hotkeysEnabled,
+    );
 
-  const readyClass = `border-2 border-b-4 shadow-[0_3px_0_rgba(0,0,0,0.4)] ${style.ready} ${
-    pressed
-      ? "translate-y-[2px] border-b-2 shadow-none"
-      : "active:translate-y-[2px] active:border-b-2 active:shadow-none"
-  }`;
+    const readyClass = `border-2 border-b-4 shadow-[0_3px_0_rgba(0,0,0,0.4)] ${style.ready} ${
+        pressed
+            ? 'translate-y-[2px] border-b-2 shadow-none'
+            : 'active:translate-y-[2px] active:border-b-2 active:shadow-none'
+    }`;
 
-  return (
-    <button
-      ref={ref}
-      aria-keyshortcuts={action.hotkey ? ariaKeyShortcuts(action.hotkey) : undefined}
-      className={`relative flex h-full w-full min-w-0 flex-col justify-end rounded-xl p-3 text-left font-bold transition duration-100 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none ${
-        action.disabled ? tileUnavailable : readyClass
-      } ${large ? "p-4" : ""}`}
-      disabled={action.disabled}
-      onClick={action.onTrigger}
-      style={{ gridRow: `${row} / span ${rowSpan}`, gridColumn: `${col} / span ${colSpan}` }}
-      type="button"
-    >
-      {action.hotkey && (
-        <KeyTag
-          className="absolute right-2.5 top-2.5"
-          tone={action.disabled ? "onDark" : style.tag}
-          value={action.hotkey}
-        />
-      )}
-      <span className={`block w-full leading-tight ${large ? "text-2xl" : "line-clamp-2 text-sm"}`}>{action.label}</span>
-      {hint && (
-        <span
-          className={`mt-0.5 block w-full truncate font-semibold tabular-nums ${action.disabled ? "" : "opacity-80"} ${
-            large ? "text-base" : "text-xs"
-          }`}
+    return (
+        <button
+            ref={ref}
+            aria-keyshortcuts={action.hotkey ? ariaKeyShortcuts(action.hotkey) : undefined}
+            className={`relative flex h-full w-full min-w-0 flex-col justify-end rounded-xl p-3 text-left font-bold transition duration-100 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none ${
+                action.disabled ? tileUnavailable : readyClass
+            } ${large ? 'p-4' : ''}`}
+            disabled={action.disabled}
+            onClick={action.onTrigger}
+            style={{ gridRow: `${row} / span ${rowSpan}`, gridColumn: `${col} / span ${colSpan}` }}
+            type="button"
         >
-          {hint}
-        </span>
-      )}
-    </button>
-  );
+            {action.hotkey && (
+                <KeyTag
+                    className="absolute right-2.5 top-2.5"
+                    tone={action.disabled ? 'onDark' : style.tag}
+                    value={action.hotkey}
+                />
+            )}
+            <span className={`block w-full leading-tight ${large ? 'text-2xl' : 'line-clamp-2 text-sm'}`}>
+                {action.label}
+            </span>
+            {hint && (
+                <span
+                    className={`mt-0.5 block w-full truncate font-semibold tabular-nums ${action.disabled ? '' : 'opacity-80'} ${
+                        large ? 'text-base' : 'text-xs'
+                    }`}
+                >
+                    {hint}
+                </span>
+            )}
+        </button>
+    );
 }
 
 function ActionLegend() {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-white/80">
-      <span className="inline-flex items-center gap-2">
-        <span aria-hidden="true" className="h-3.5 w-6 rounded border-2 border-b-4 border-[#c8d5ca] border-b-[#7f9886] bg-[#eef3ec]" />
-        Ready
-      </span>
-      <span className="inline-flex items-center gap-2">
-        <span aria-hidden="true" className="h-3.5 w-6 rounded border-2 border-dashed border-white/50" />
-        Unavailable
-      </span>
-    </div>
-  );
+    return (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-white/80">
+            <span className="inline-flex items-center gap-2">
+                <span
+                    aria-hidden="true"
+                    className="h-3.5 w-6 rounded border-2 border-b-4 border-[#c8d5ca] border-b-[#7f9886] bg-[#eef3ec]"
+                />
+                Ready
+            </span>
+            <span className="inline-flex items-center gap-2">
+                <span aria-hidden="true" className="h-3.5 w-6 rounded border-2 border-dashed border-white/50" />
+                Unavailable
+            </span>
+        </div>
+    );
 }
 
 function ActionGrid({ actions, hotkeysEnabled }: { actions: ActionTileConfig[]; hotkeysEnabled: boolean }) {
-  const { columns, rows } = ACTION_GRID;
-  const layoutKey = actions.map((action) => `${action.id}:${JSON.stringify(action.cell)}`).join("|");
+    const { columns, rows } = ACTION_GRID;
+    const layoutKey = actions.map((action) => `${action.id}:${JSON.stringify(action.cell)}`).join('|');
 
-  const emptyCells = useMemo(() => {
-    const taken = new Set<string>();
-    for (const { cell } of actions) {
-      for (let r = cell.row; r < cell.row + (cell.rowSpan ?? 1); r++) {
-        for (let c = cell.col; c < cell.col + (cell.colSpan ?? 1); c++) taken.add(`${r}:${c}`);
-      }
-    }
-    const empty: { row: number; col: number }[] = [];
-    for (let row = 1; row <= rows; row++) {
-      for (let col = 1; col <= columns; col++) if (!taken.has(`${row}:${col}`)) empty.push({ row, col });
-    }
-    return empty;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layoutKey, columns, rows]);
-
-  // Flags a tile placed outside the grid or on top of another one.
-  useEffect(() => {
-    const seen = new Map<string, string>();
-    for (const { id, cell } of actions) {
-      const { row, col, rowSpan = 1, colSpan = 1 } = cell;
-      if (row < 1 || col < 1 || row + rowSpan - 1 > rows || col + colSpan - 1 > columns) {
-        console.warn(`Action "${id}" is outside the ${columns}×${rows} action grid.`);
-      }
-      for (let r = row; r < row + rowSpan; r++) {
-        for (let c = col; c < col + colSpan; c++) {
-          const owner = seen.get(`${r}:${c}`);
-          if (owner) console.warn(`Actions "${owner}" and "${id}" overlap at row ${r}, column ${c}.`);
-          else seen.set(`${r}:${c}`, id);
+    const emptyCells = useMemo(() => {
+        const taken = new Set<string>();
+        for (const { cell } of actions) {
+            for (let r = cell.row; r < cell.row + (cell.rowSpan ?? 1); r++) {
+                for (let c = cell.col; c < cell.col + (cell.colSpan ?? 1); c++) taken.add(`${r}:${c}`);
+            }
         }
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layoutKey, columns, rows]);
+        const empty: { row: number; col: number }[] = [];
+        for (let row = 1; row <= rows; row++) {
+            for (let col = 1; col <= columns; col++) if (!taken.has(`${row}:${col}`)) empty.push({ row, col });
+        }
+        return empty;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [layoutKey, columns, rows]);
 
-  return (
-    <div
-      role="group"
-      aria-label="Sale actions"
-      className="mt-3 grid gap-2"
-      style={{
-        gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-        gridTemplateRows: `repeat(${rows}, ${ACTION_ROW_HEIGHT})`,
-      }}
-    >
-      {emptyCells.map(({ row, col }) => (
+    // Flags a tile placed outside the grid or on top of another one.
+    useEffect(() => {
+        const seen = new Map<string, string>();
+        for (const { id, cell } of actions) {
+            const { row, col, rowSpan = 1, colSpan = 1 } = cell;
+            if (row < 1 || col < 1 || row + rowSpan - 1 > rows || col + colSpan - 1 > columns) {
+                console.warn(`Action "${id}" is outside the ${columns}×${rows} action grid.`);
+            }
+            for (let r = row; r < row + rowSpan; r++) {
+                for (let c = col; c < col + colSpan; c++) {
+                    const owner = seen.get(`${r}:${c}`);
+                    if (owner) console.warn(`Actions "${owner}" and "${id}" overlap at row ${r}, column ${c}.`);
+                    else seen.set(`${r}:${c}`, id);
+                }
+            }
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [layoutKey, columns, rows]);
+
+    return (
         <div
-          key={`empty-${row}-${col}`}
-          aria-hidden="true"
-          className="rounded-xl border border-white/10 bg-white/[0.03]"
-          style={{ gridRow: row, gridColumn: col }}
-        />
-      ))}
-      {actions.map((action) => (
-        <ActionTile key={action.id} action={action} hotkeysEnabled={hotkeysEnabled} />
-      ))}
-    </div>
-  );
+            role="group"
+            aria-label="Sale actions"
+            className="mt-3 grid gap-2"
+            style={{
+                gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                gridTemplateRows: `repeat(${rows}, ${ACTION_ROW_HEIGHT})`,
+            }}
+        >
+            {emptyCells.map(({ row, col }) => (
+                <div
+                    key={`empty-${row}-${col}`}
+                    aria-hidden="true"
+                    className="rounded-xl border border-white/10 bg-white/[0.03]"
+                    style={{ gridRow: row, gridColumn: col }}
+                />
+            ))}
+            {actions.map((action) => (
+                <ActionTile key={action.id} action={action} hotkeysEnabled={hotkeysEnabled} />
+            ))}
+        </div>
+    );
 }
 
 function AddItemModal({
-  item,
-  staffs,
-  staffLoading,
-  staffError,
-  onClose,
-  onConfirm,
+    item,
+    staffs,
+    staffLoading,
+    staffError,
+    onClose,
+    onConfirm,
 }: {
-  item: CatalogItem;
-  staffs: Staff[];
-  staffLoading: boolean;
-  staffError?: string;
-  onClose: () => void;
-  onConfirm: (staff: string) => void;
+    item: CatalogItem;
+    staffs: Staff[];
+    staffLoading: boolean;
+    staffError?: string;
+    onClose: () => void;
+    onConfirm: (staff?: Staff) => void;
 }) {
-  const [staffId, setStaffId] = useState<number>();
-  const [error, setError] = useState("");
+    const [staffId, setStaffId] = useState<number>();
+    const [error, setError] = useState('');
 
-  useEffect(() => {
-    const previousFocus = document.activeElement;
-    return () => {
-      if (previousFocus instanceof HTMLElement) previousFocus.focus();
-    };
-  }, []);
+    useEffect(() => {
+        const previousFocus = document.activeElement;
+        return () => {
+            if (previousFocus instanceof HTMLElement) previousFocus.focus();
+        };
+    }, []);
 
-  function choose(id: number) {
-    setStaffId(id);
-    setError("");
-  }
-
-  function submit(event?: FormEvent<HTMLFormElement>) {
-    event?.preventDefault();
-    const chosen = staffs.find((staff) => staff.id === staffId);
-    if (!chosen) {
-      setError("Choose a staff member from the list.");
-      return;
+    function choose(id: number) {
+        setStaffId(id);
+        setError('');
     }
 
-    onConfirm(chosen.name);
-  }
+    function submit(event?: FormEvent<HTMLFormElement>) {
+        event?.preventDefault();
+        if (item.kind !== 'service') {
+            onConfirm();
+            return;
+        }
 
-  useHotkeys([
-    { keys: "F8", onTrigger: () => submit() },
-    ...staffs.slice(0, 9).map((staff, index) => ({ keys: `Alt+${index + 1}`, onTrigger: () => choose(staff.id) })),
-  ]);
+        const chosen = staffs.find((staff) => staff.id === staffId);
+        if (!chosen) {
+            setError('Choose a staff member from the list.');
+            return;
+        }
 
-  return (
-    <Modal
-      title="Confirm item"
-      description="Assign this item to a staff member before adding it to the sale."
-      onClose={onClose}
-      footer={
-        <>
-          <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
-            <KeyLabel hotkey="Esc">Cancel</KeyLabel>
-          </button>
-          <button
-            aria-keyshortcuts={ariaKeyShortcuts("F8")}
-            className={primaryButton}
-            form="add-item-form"
-            type="submit"
-          >
-            <KeyLabel hotkey="F8" tone="onDark">
-              Confirm and add
-            </KeyLabel>
-          </button>
-        </>
-      }
-    >
-      <form id="add-item-form" onSubmit={submit}>
-        <div className="rounded-xl border border-[#dce4dd] bg-[#f7f9f7] p-4">
-          <div className="flex items-center gap-1.5">
-            <KindPill kind={item.kind} />
-            <IdPill id={item.id} />
-          </div>
-          <p className="mt-1 text-base font-semibold text-[#29382f]">{item.name}</p>
-          <p className="mt-2 text-sm font-bold tabular-nums text-[#315b45]">{formatPrice(priceOf(item))}</p>
-        </div>
-        <h3 className="mt-5 text-sm font-semibold text-[#35483d]" id="item-staff-label">
-          Staff member
-        </h3>
-        <div
-          aria-describedby={error ? "item-staff-error" : "item-staff-hint"}
-          aria-labelledby="item-staff-label"
-          className="mt-2 max-h-64 space-y-2 overflow-y-auto"
-          role="group"
+        onConfirm(chosen);
+    }
+
+    useHotkeys([
+        { keys: 'F8', onTrigger: () => submit() },
+        ...staffs.slice(0, 9).map((staff, index) => ({ keys: `Alt+${index + 1}`, onTrigger: () => choose(staff.id) })),
+    ]);
+
+    return (
+        <Modal
+            title="Confirm item"
+            description={
+                item.kind === 'service'
+                    ? 'Assign this service to a staff member before adding it to the sale.'
+                    : undefined
+            }
+            onClose={onClose}
+            footer={
+                <>
+                    <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+                        <KeyLabel hotkey="Esc">Cancel</KeyLabel>
+                    </button>
+                    <button
+                        aria-keyshortcuts={ariaKeyShortcuts('F8')}
+                        className={primaryButton}
+                        form="add-item-form"
+                        type="submit"
+                    >
+                        <KeyLabel hotkey="F8" tone="onDark">
+                            Confirm and add
+                        </KeyLabel>
+                    </button>
+                </>
+            }
         >
-          {staffLoading ? (
-            <div className="h-14 animate-pulse rounded-xl bg-[#edf1ed]" />
-          ) : staffError ? (
-            <p className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">
-              {staffError}
-            </p>
-          ) : staffs.length === 0 ? (
-            <p className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">No staff members available.</p>
-          ) : (
-            staffs.map((staff, index) => {
-              const selected = staff.id === staffId;
-              return (
-                <button
-                  key={staff.id}
-                  aria-keyshortcuts={index < 9 ? ariaKeyShortcuts(`Alt+${index + 1}`) : undefined}
-                  aria-pressed={selected}
-                  className={`flex min-h-14 w-full items-center gap-3 rounded-xl border-2 px-4 text-left transition ${focusRing} ${
-                    selected
-                      ? "border-[#38734e] bg-[#e8f0e6]"
-                      : "border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]"
-                  }`}
-                  onClick={() => choose(staff.id)}
-                  type="button"
-                >
-                  {index < 9 && <KeyTag value={`Alt+${index + 1}`} />}
-                  <span className="min-w-0 flex-1 truncate font-semibold text-[#29382f]">{staff.name}</span>
-                  {selected && (
-                    <span aria-hidden="true" className="font-black text-[#38734e]">
-                      ✓
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          )}
-        </div>
-        {error ? (
-          <p className="mt-2 text-sm font-medium text-[#8f2a1f]" id="item-staff-error" role="alert">
-            {error}
-          </p>
-        ) : (
-          <p className="mt-2 text-xs leading-5 text-[#849188]" id="item-staff-hint">
-            Pick who performed or sold this item. It is kept with the item in this sale.
-          </p>
-        )}
-      </form>
-    </Modal>
-  );
+            <form id="add-item-form" onSubmit={submit}>
+                <div className="rounded-xl border border-[#dce4dd] bg-[#f7f9f7] p-4">
+                    <div className="flex items-center gap-1.5">
+                        <KindPill kind={item.kind} />
+                        <IdPill id={item.id} />
+                    </div>
+                    <p className="mt-1 text-base font-semibold text-[#29382f]">{item.name}</p>
+                    <p className="mt-2 text-sm font-bold tabular-nums text-[#315b45]">{formatPrice(priceOf(item))}</p>
+                </div>
+                {item.kind === 'service' && (
+                    <>
+                        <h3 className="mt-5 text-sm font-semibold text-[#35483d]" id="item-staff-label">
+                            Staff member
+                        </h3>
+                        <div
+                            aria-describedby={error ? 'item-staff-error' : 'item-staff-hint'}
+                            aria-labelledby="item-staff-label"
+                            className="mt-2 max-h-64 space-y-2 overflow-y-auto"
+                            role="group"
+                        >
+                            {staffLoading ? (
+                                <div className="h-14 animate-pulse rounded-xl bg-[#edf1ed]" />
+                            ) : staffError ? (
+                                <p
+                                    className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]"
+                                    role="alert"
+                                >
+                                    {staffError}
+                                </p>
+                            ) : staffs.length === 0 ? (
+                                <p className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">
+                                    No staff members available.
+                                </p>
+                            ) : (
+                                staffs.map((staff, index) => {
+                                    const selected = staff.id === staffId;
+                                    return (
+                                        <button
+                                            key={staff.id}
+                                            aria-keyshortcuts={
+                                                index < 9 ? ariaKeyShortcuts(`Alt+${index + 1}`) : undefined
+                                            }
+                                            aria-pressed={selected}
+                                            className={`flex min-h-14 w-full items-center gap-3 rounded-xl border-2 px-4 text-left transition ${focusRing} ${
+                                                selected
+                                                    ? 'border-[#38734e] bg-[#e8f0e6]'
+                                                    : 'border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]'
+                                            }`}
+                                            onClick={() => choose(staff.id)}
+                                            type="button"
+                                        >
+                                            {index < 9 && <KeyTag value={`Alt+${index + 1}`} />}
+                                            <span className="min-w-0 flex-1 truncate font-semibold text-[#29382f]">
+                                                {staff.name}
+                                            </span>
+                                            {selected && (
+                                                <span aria-hidden="true" className="font-black text-[#38734e]">
+                                                    ✓
+                                                </span>
+                                            )}
+                                        </button>
+                                    );
+                                })
+                            )}
+                        </div>
+                        {error ? (
+                            <p className="mt-2 text-sm font-medium text-[#8f2a1f]" id="item-staff-error" role="alert">
+                                {error}
+                            </p>
+                        ) : (
+                            <p className="mt-2 text-xs leading-5 text-[#849188]" id="item-staff-hint">
+                                Pick who performed this service. The assignment is saved with the order.
+                            </p>
+                        )}
+                    </>
+                )}
+            </form>
+        </Modal>
+    );
 }
 /** Hold Delete and press 1–9 or 0. Runs in the capture phase so the plain digit never reaches the catalog hotkeys. */
 function useDeleteChord(onPick: (index: number) => void, enabled: boolean) {
-  const latest = useRef(onPick);
-  latest.current = onPick;
+    const latest = useRef(onPick);
+    latest.current = onPick;
 
-  useEffect(() => {
-    if (!enabled) return;
-    let held = false;
+    useEffect(() => {
+        if (!enabled) return;
+        let held = false;
 
-    const isField = (target: EventTarget | null) =>
-      target instanceof HTMLElement &&
-      (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+        const isField = (target: EventTarget | null) =>
+            target instanceof HTMLElement &&
+            (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-    const onDown = (event: KeyboardEvent) => {
-      if (isField(event.target)) return; // Delete keeps working normally while typing
-      if (event.key === "Delete") {
-        held = true;
-        event.preventDefault();
-        return;
-      }
-      if (!held) return;
-      const match = /^(?:Digit|Numpad)(\d)$/.exec(event.code);
-      if (!match) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat) return;
-      const digit = Number(match[1]);
-      latest.current(digit === 0 ? 9 : digit - 1);
-    };
-    const onUp = (event: KeyboardEvent) => {
-      if (event.key === "Delete") held = false;
-    };
-    const reset = () => {
-      held = false;
-    };
+        const onDown = (event: KeyboardEvent) => {
+            if (isField(event.target)) return; // Delete keeps working normally while typing
+            if (event.key === 'Delete') {
+                held = true;
+                event.preventDefault();
+                return;
+            }
+            if (!held) return;
+            const match = /^(?:Digit|Numpad)(\d)$/.exec(event.code);
+            if (!match) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.repeat) return;
+            const digit = Number(match[1]);
+            latest.current(digit === 0 ? 9 : digit - 1);
+        };
+        const onUp = (event: KeyboardEvent) => {
+            if (event.key === 'Delete') held = false;
+        };
+        const reset = () => {
+            held = false;
+        };
 
-    window.addEventListener("keydown", onDown, true);
-    window.addEventListener("keyup", onUp, true);
-    window.addEventListener("blur", reset);
-    return () => {
-      window.removeEventListener("keydown", onDown, true);
-      window.removeEventListener("keyup", onUp, true);
-      window.removeEventListener("blur", reset);
-    };
-  }, [enabled]);
+        window.addEventListener('keydown', onDown, true);
+        window.addEventListener('keyup', onUp, true);
+        window.addEventListener('blur', reset);
+        return () => {
+            window.removeEventListener('keydown', onDown, true);
+            window.removeEventListener('keyup', onUp, true);
+            window.removeEventListener('blur', reset);
+        };
+    }, [enabled]);
 }
 
 /** Two keycaps: Del + digit. KeyTag can't show this itself because it reads "Del+1" as just "1". */
 function ChordTag({ digit }: { digit: string }) {
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1">
-      <KeyTag value="Del" />
-      <KeyTag value={digit} />
-    </span>
-  );
+    return (
+        <span className="inline-flex shrink-0 items-center gap-1">
+            <KeyTag value="Del" />
+            <KeyTag value={digit} />
+        </span>
+    );
 }
 
 export default function PointOfSale() {
-  useKioskGuard();
+    useKioskGuard();
 
-  const [items, setItems] = useState<CatalogItem[]>([]);
-  const [cart, setCart] = useState<CartLine[]>([]);
-  const [category, setCategory] = useState<Category>("All items");
-  const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [catalogError, setCatalogError] = useState<string>();
-  const [clock, setClock] = useState<Date>();
-  const [customer, setCustomer] = useState<Customer>();
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  const [staffs, setStaffs] = useState<Staff[]>([]);
-  const [staffLoading, setStaffLoading] = useState(true);
-  const [staffError, setStaffError] = useState<string>();
-  const [held, setHeld] = useState<HeldOrder[]>([]);
-  const [sales, setSales] = useState<SaleRecord[]>([]);
-  const [storageReady, setStorageReady] = useState(false);
-  const [modal, setModal] = useState<"customer" | "held" | "checkout" | "adjustment" | null>(null);
-  const [pendingItem, setPendingItem] = useState<CatalogItem>();
-  const [selectedItemIndex, setSelectedItemIndex] = useState(0);
-  const [catalogPage, setCatalogPage] = useState(0);
-  const [toast, setToast] = useState<ToastState>();
-  const toastTimers = useRef<number[]>([]);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const catalogGroupRef = useRef<HTMLDivElement>(null);
-  const itemButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+    const [items, setItems] = useState<CatalogItem[]>([]);
+    const [activeOrder, setActiveOrder] = useState<CustomerOrder>();
+    const [orderLoading, setOrderLoading] = useState(true);
+    const [orderError, setOrderError] = useState<string>();
+    const [category, setCategory] = useState<Category>('All items');
+    const [search, setSearch] = useState('');
+    const [loading, setLoading] = useState(true);
+    const [catalogError, setCatalogError] = useState<string>();
+    const [clock, setClock] = useState<Date>();
+    const [customers, setCustomers] = useState<Customer[]>([]);
+    const [staffs, setStaffs] = useState<Staff[]>([]);
+    const [staffLoading, setStaffLoading] = useState(true);
+    const [staffError, setStaffError] = useState<string>();
+    const [orders, setOrders] = useState<CustomerOrder[]>([]);
+    const [sales, setSales] = useState<SaleRecord[]>([]);
+    const [modal, setModal] = useState<'customer' | 'held' | 'checkout' | 'void-picker' | 'void-confirm' | null>(null);
+    const [selectedVoidInvoice, setSelectedVoidInvoice] = useState<SaleRecord>();
+    const [checkoutProcessing, setCheckoutProcessing] = useState(false);
+    const [checkoutError, setCheckoutError] = useState<string>();
+    const [voidProcessing, setVoidProcessing] = useState(false);
+    const [voidError, setVoidError] = useState<string>();
+    const [pendingItem, setPendingItem] = useState<CatalogItem>();
+    const [selectedItemIndex, setSelectedItemIndex] = useState(0);
+    const [catalogPage, setCatalogPage] = useState(0);
+    const [toast, setToast] = useState<ToastState>();
+    const toastTimers = useRef<number[]>([]);
+    const searchRef = useRef<HTMLInputElement>(null);
+    const catalogGroupRef = useRef<HTMLDivElement>(null);
+    const itemButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  // Page hotkeys pause while a modal is open; the modal registers its own.
-  const hotkeysEnabled = modal === null && pendingItem === undefined;
+    // Page hotkeys pause while a modal is open; the modal registers its own.
+    const hotkeysEnabled = modal === null && pendingItem === undefined;
 
-  useHotkeys(
-    [
-      { keys: "F2", target: searchRef },
-      ...categories.map((tab) => ({
-        keys: categoryKeys[tab],
-        onTrigger: () => {
-          setCategory(tab);
-          setSelectedItemIndex(0);
-          setCatalogPage(0);
-        },
-      })),
-      { keys: "ArrowUp", onTrigger: () => navigateCatalogPage(-1) },
-      { keys: "ArrowDown", onTrigger: () => navigateCatalogPage(1) },
-      ...Array.from({ length: 10 }, (_, index) => {
-        const key = index === 9 ? "0" : String(index + 1);
-        return {
-          keys: key,
-          onTrigger: () => {
-            const item = pagedItems[index];
-            if (!item) return;
-            setSelectedItemIndex(index);
-            setPendingItem(item);
-          },
-        };
-      }),
-    ],
-    hotkeysEnabled,
-  );
-
-  const dismissToast = useCallback(() => {
-    toastTimers.current.forEach((timer) => window.clearTimeout(timer));
-    toastTimers.current = [];
-    setToast((current) => (current ? { ...current, open: false } : current));
-    toastTimers.current.push(window.setTimeout(() => setToast(undefined), 550));
-  }, []);
-
-  const showToast = useCallback((tone: ToastTone, title: string, message?: string) => {
-    toastTimers.current.forEach((timer) => window.clearTimeout(timer));
-    toastTimers.current = [];
-    const id = Date.now();
-    setToast({ id, tone, title, message, open: false });
-    toastTimers.current.push(window.setTimeout(() => setToast((c) => (c?.id === id ? { ...c, open: true } : c)), 30));
-    toastTimers.current.push(window.setTimeout(() => setToast((c) => (c?.id === id ? { ...c, open: false } : c)), 5000));
-    toastTimers.current.push(window.setTimeout(() => setToast((c) => (c?.id === id ? undefined : c)), 5600));
-  }, []);
-
-  useEffect(() => () => toastTimers.current.forEach((timer) => window.clearTimeout(timer)), []);
-
-  // Esc dismisses the toast.
-  useHotkeys(toast?.open ? [{ keys: "Escape", onTrigger: dismissToast }] : [], hotkeysEnabled);
-
-  // Held orders and completed sales are kept in this browser until an API is connected.
-  useEffect(() => {
-    setHeld(loadStored<HeldOrder[]>(HELD_KEY, []));
-    setSales(loadStored<SaleRecord[]>(SALES_KEY, []));
-    setStorageReady(true);
-  }, []);
-  useEffect(() => {
-    if (storageReady) saveStored(HELD_KEY, held);
-  }, [held, storageReady]);
-  useEffect(() => {
-    if (storageReady) saveStored(SALES_KEY, sales);
-  }, [sales, storageReady]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const sources: { path: string; kind: ItemKind }[] = [
-      { path: "/billables?type=product&per_page=100", kind: "product" },
-      { path: "/billables?type=service&per_page=100", kind: "service" },
-      { path: "/billables?type=service_package&per_page=100", kind: "package" },
-    ];
-
-    Promise.all(
-      sources.map(async ({ path, kind }) => {
-        try {
-          const response = await api.get<CatalogResponse>(path, controller.signal);
-          return { items: itemList(response, kind) };
-        } catch (error) {
-          if (controller.signal.aborted) return { items: [] };
-          return {
-            items: [] as CatalogItem[],
-            error: error instanceof ApiError ? error.message : `Unable to load ${kind}s.`,
-          };
-        }
-      }),
-    ).then((results) => {
-      if (controller.signal.aborted) return;
-      setItems(results.flatMap((result) => result.items));
-      const errors = results.flatMap((result) => ("error" in result && result.error ? [result.error] : []));
-      if (errors.length) setCatalogError(errors.join(" "));
-      setLoading(false);
-    });
-
-    return () => controller.abort();
-  }, []);
-
-  // Existing customers are optional: if the endpoint is missing, the modal falls back to adding a new one.
-  useEffect(() => {
-    const controller = new AbortController();
-    api
-      .get<CustomerResponse>("/customers", controller.signal)
-      .then((response) => setCustomers(response.customers ?? response.data ?? []))
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, []);
-
-  // Staff come from the paginated /staffs endpoint; the list is in `data`.
-  useEffect(() => {
-    const controller = new AbortController();
-    api
-      .get<PaginatedResponse<Staff>>("/staffs?per_page=100", controller.signal)
-      .then((response) => {
-        setStaffs([...response.data].sort((a, b) => a.name.localeCompare(b.name)));
-      })
-      .catch((error) => {
-        if (controller.signal.aborted) return;
-        setStaffError(error instanceof ApiError ? error.message : "Unable to load staff.");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setStaffLoading(false);
-      });
-    return () => controller.abort();
-  }, []);
-
-  useEffect(() => {
-    setClock(new Date());
-    const interval = window.setInterval(() => setClock(new Date()), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
-
-  const visibleItems = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-    const selectedKind = categoryKinds[category];
-
-    return items.filter(
-      (item) =>
-        (!selectedKind || item.kind === selectedKind) &&
-        (!normalizedSearch || item.name.toLowerCase().includes(normalizedSearch)),
-    );
-  }, [category, items, search]);
-
-  const hasList = !loading && visibleItems.length > 0;
-
-  useEffect(() => {
-    const element = listRef.current;
-    if (!element) return;
-
-    const measure = () => {
-      const fit = Math.floor((element.clientHeight + ROW_GAP) / (ROW_HEIGHT + ROW_GAP));
-      setPageSize(Math.max(MIN_PAGE_SIZE, Math.min(MAX_PAGE_SIZE, fit)));
-    };
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [hasList]);
-
-  const [pageSize, setPageSize] = useState(MAX_PAGE_SIZE);
-  const [cartPage, setCartPage] = useState(0);
-  const [cartPageSize, setCartPageSize] = useState(MAX_PAGE_SIZE);
-  const cartListRef = useRef<HTMLUListElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  const pageCount = Math.ceil(visibleItems.length / pageSize);
-  const pagedItems = visibleItems.slice(catalogPage * pageSize, (catalogPage + 1) * pageSize);
-
-  useEffect(() => {
-    setSelectedItemIndex(0);
-    setCatalogPage(0);
-  }, [category, search]);
-
-  useEffect(() => {
-    setCatalogPage((current) => Math.min(current, Math.max(pageCount - 1, 0)));
-  }, [pageCount]);
-
-  const total = cart.reduce((sum, line) => sum + priceOf(line) * line.quantity, 0);
-  const count = cart.length;
-  const hasItems = cart.length > 0;
-  const todaysSales = sales.filter((sale) => isToday(sale.at));
-
-  const cartPageCount = Math.ceil(cart.length / cartPageSize);
-  const pagedCart = cart.slice(cartPage * cartPageSize, (cartPage + 1) * cartPageSize);
-  const hasCart = cart.length > 0;
-
-  // Fit as many basket rows as the panel height allows.
-  useEffect(() => {
-    const element = cartListRef.current;
-    if (!element) return;
-
-    const measure = () => {
-      const fit = Math.floor((element.clientHeight + CART_ROW_GAP) / (CART_ROW_HEIGHT + CART_ROW_GAP));
-      setCartPageSize(Math.max(1, Math.min(MAX_PAGE_SIZE, fit)));
-    };
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [hasCart]);
-
-  // Keep the page valid after removals, and jump to the newest item after an add.
-  useEffect(() => {
-    setCartPage((current) => Math.min(current, Math.max(cartPageCount - 1, 0)));
-  }, [cartPageCount, cart.length]);
-
-  function navigateCartPage(direction: -1 | 1) {
-    setCartPage((current) => Math.max(0, Math.min(current + direction, cartPageCount - 1)));
-  }
-
-  // Hold Delete + 1–9 / 0 removes that row on the current page.
-  useDeleteChord((index) => {
-    if (pagedCart[index]) removeCartItem(cartPage * cartPageSize + index);
-  }, hotkeysEnabled);
-
-  useHotkeys(
-    [
-      { keys: "PageUp", onTrigger: () => navigateCartPage(-1) },
-      { keys: "PageDown", onTrigger: () => navigateCartPage(1) },
-    ],
-    hotkeysEnabled,
-  );
-
-  function confirmAddItem(item: CatalogItem, staff: string) {
-    setCart((current) => [...current, { ...item, quantity: 1, staff }]);
-    setCartPage(Number.MAX_SAFE_INTEGER); // clamped to the last page by the effect above
-    setPendingItem(undefined);
-    showToast("success", "Item added", `${item.name} assigned to ${staff}.`);
-  }
-
-  function removeCartItem(index: number) {
-    setCart((current) => current.filter((_, itemIndex) => itemIndex !== index));
-  }
-
-  function openAddItem(item: CatalogItem, index: number) {
-    setSelectedItemIndex(index);
-    setPendingItem(item);
-  }
-
-  function navigateCatalogPage(direction: -1 | 1) {
-    const nextPage = Math.max(0, Math.min(catalogPage + direction, pageCount - 1));
-    if (nextPage === catalogPage) return;
-    catalogGroupRef.current?.focus();
-    setCatalogPage(nextPage);
-    setSelectedItemIndex(0);
-  }
-
-  function clearOrderItems() {
-    setCart([]);
-    showToast("info", "Order items cleared", "All items were removed from the current order.");
-  }
-
-  function holdSale() {
-    if (!hasItems) return;
-    const number = nextOrderNumber(held);
-    setHeld((current) => [...current, { id: Date.now(), number, at: new Date().toISOString(), customer, lines: cart }]);
-    setCart([]);
-    setCustomer(undefined);
-    showToast("success", `Sale held as order #${number}`, "Reopen it any time with Open other order.");
-  }
-
-  function openHeldOrder(id: number) {
-    const target = held.find((order) => order.id === id);
-    if (!target) return;
-
-    // A sale in progress is parked first so nothing is lost.
-    const parked: HeldOrder | undefined = hasItems
-      ? { id: Date.now(), number: nextOrderNumber(held), at: new Date().toISOString(), customer, lines: cart }
-      : undefined;
-
-    setHeld((current) => [...current.filter((order) => order.id !== id), ...(parked ? [parked] : [])]);
-    setCart(individualCartLines(target.lines));
-    setCustomer(target.customer);
-    setModal(null);
-    showToast(
-      "success",
-      `Order #${target.number} reopened`,
-      parked ? `Your previous sale was put on hold as order #${parked.number}.` : undefined,
-    );
-  }
-
-  function printDailySales() {
-    if (!todaysSales.length) {
-      showToast("info", "Nothing to print", "No sales have been completed today.");
-      return;
-    }
-    printHtml(buildDailyReport(todaysSales, new Date()));
-    const sum = todaysSales.reduce((acc, sale) => acc + sale.total, 0);
-    showToast(
-      "success",
-      "Printing today’s sales",
-      `${todaysSales.length} ${todaysSales.length === 1 ? "sale" : "sales"} · ${formatPrice(sum)}`,
-    );
-  }
-
-  const closeModal = useCallback(() => setModal(null), []);
-
-  function selectCustomer(next?: Customer) {
-    setCustomer(next);
-    setModal(null);
-    if (next) {
-      setCustomers((current) =>
-        current.some((c) => c.name === next.name && c.phone === next.phone) ? current : [next, ...current],
-      );
-      showToast("success", "Customer added", `${next.name} is attached to this sale.`);
-    } else {
-      showToast("info", "Customer removed", "This sale continues as a walk-in.");
-    }
-  }
-
-  function completeSale(payment: Payment) {
-    // Payment processing is not connected yet, so the sale is completed and recorded locally.
-    const change = payment.method === "Cash" ? Math.max(0, payment.tendered - payment.total) : 0;
-    const parts = [
-      `${formatPrice(payment.total)} paid by ${payment.method.toLowerCase()}`,
-      customer ? `for ${customer.name}` : undefined,
-      change > 0 ? `· change ${formatPrice(change)}` : undefined,
-    ].filter(Boolean);
-
-    const record: SaleRecord = {
-      id: Date.now(),
-      at: new Date().toISOString(),
-      customer: customer?.name,
-      method: payment.method,
-      total: payment.total,
-      adjustment: payment.adjustment,
-      lines: cart.map((line) => ({
-        name: line.name,
-        quantity: line.quantity,
-        price: priceOf(line),
-        staff: line.staff,
-      })),
-    };
-    setSales((current) => [...current, record].slice(-500));
-
-    setModal(null);
-    setCart([]);
-    setCustomer(undefined);
-    showToast("success", payment.adjustment ? "Adjusted sale completed" : "Sale completed", parts.join(" ") + ".");
-  }
-
-  /**
-   * The action grid. To move or add a tile, change its `cell` (1-based row/col, optional rowSpan/colSpan).
-   * Unclaimed cells show as empty slots; overlapping or out-of-grid tiles log a console warning.
-   */
-  const actions: ActionTileConfig[] = [
-    {
-      id: "customer",
-      label: customer ? customer.name : "Add customer",
-      hint: customer ? "Change customer" : undefined,
-      hotkey: "F1",
-      cell: { row: 1, col: 1 },
-      tone: "neutral",
-      onTrigger: () => setModal("customer"),
-    },
-    {
-      id: "hold",
-      label: "Hold sale",
-      hotkey: "F4",
-      cell: { row: 1, col: 2 },
-      tone: "neutral",
-      disabled: !hasItems,
-      disabledReason: "Add items first",
-      onTrigger: holdSale,
-    },
-    {
-      id: "open-order",
-      label: "Open other order",
-      hint: `${held.length} on hold`,
-      hotkey: "F6",
-      cell: { row: 1, col: 3 },
-      tone: "neutral",
-      disabled: held.length === 0,
-      disabledReason: "No held orders",
-      onTrigger: () => setModal("held"),
-    },
-    {
-      id: "discount",
-      label: "Apply discount",
-      hotkey: "F3",
-      cell: { row: 1, col: 4 },
-      tone: "neutral",
-      disabled: true,
-      disabledReason: "Not connected yet",
-      onTrigger: () => undefined,
-    },
-    {
-      id: "print",
-      label: "Print today’s sales",
-      hint: `${todaysSales.length} ${todaysSales.length === 1 ? "sale" : "sales"} today`,
-      hotkey: "F8",
-      cell: { row: 2, col: 1 },
-      tone: "neutral",
-      disabled: todaysSales.length === 0,
-      disabledReason: "No sales yet today",
-      onTrigger: printDailySales,
-    },
-    {
-      id: "clear",
-      label: "Clear order items",
-      hotkey: "F7",
-      cell: { row: 2, col: 2 },
-      tone: "danger",
-      disabled: !hasItems,
-      disabledReason: "Add items first",
-      onTrigger: clearOrderItems,
-    },
-    {
-      id: "checkout",
-      label: "Checkout",
-      hint: hasItems ? formatPrice(total) : undefined,
-      hotkey: "F10",
-      cell: { row: 2, col: 3, rowSpan: 2, colSpan: 2 },
-      tone: "primary",
-      disabled: !hasItems,
-      disabledReason: "Add items first",
-      onTrigger: () => setModal("checkout"),
-    },
-    {
-      id: "adjustment",
-      label: "Adjustment checkout",
-      hotkey: "F9",
-      cell: { row: 3, col: 1, colSpan: 2 },
-      tone: "warning",
-      disabled: !hasItems,
-      disabledReason: "Add items first",
-      onTrigger: () => setModal("adjustment"),
-    },
-  ];
-
-  return (
-    <>
-      <Head title="Point of sale" />
-      <ToastPanel toast={toast} onClose={dismissToast} />
-      <div className="min-h-screen bg-[#eceeeb] text-[#202923]">
-        <header className="flex h-[72px] items-center justify-between border-b border-[#daddd8] bg-white px-4 sm:px-7">
-          <div className="flex items-center gap-4">
-            <Link
-              href="/bo"
-              aria-label="Return to workspace"
-              className={`grid size-11 place-items-center rounded-xl bg-[#173b32] text-lg font-black text-[#d6f36a] transition hover:bg-[#245347] ${focusRing}`}
-            >
-              Q
-            </Link>
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#728078]">Quarta point of sale</p>
-              <h1 className="text-lg font-semibold tracking-tight text-[#172a24]">New sale</h1>
-            </div>
-          </div>
-          <div className="flex items-center gap-4 text-right sm:gap-8">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8a968e]">Date</p>
-              <p className="mt-1 text-sm font-semibold tabular-nums">
-                {clock ? new Intl.DateTimeFormat("en-PH", { dateStyle: "medium" }).format(clock) : "—"}
-              </p>
-            </div>
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8a968e]">Time</p>
-              <p className="mt-1 min-w-[5.5rem] text-sm font-semibold tabular-nums">
-                {clock ? new Intl.DateTimeFormat("en-PH", { timeStyle: "short" }).format(clock) : "—"}
-              </p>
-            </div>
-            <Link
-              href="/logout"
-              method="post"
-              as="button"
-              className="rounded-lg px-3 py-2 text-sm font-medium text-[#52655a] transition hover:bg-[#f0f4f1] hover:text-[#173b32]"
-            >
-              Sign out
-            </Link>
-          </div>
-        </header>
-
-        <main className="mx-auto grid min-h-[calc(100vh-72px)] max-w-[1800px] gap-3 p-3 sm:p-4 xl:h-[calc(100dvh-72px)] xl:min-h-0 xl:grid-cols-[minmax(0,1.9fr)_minmax(360px,0.8fr)] xl:grid-rows-[minmax(0,1fr)] xl:gap-4 xl:p-4">
-          <section className="flex min-h-[650px] flex-col gap-3 xl:min-h-0" aria-label="Catalog">
-            <div className="flex min-h-[420px] flex-1 flex-col rounded-2xl border border-[#dce1dc] bg-white p-3 shadow-sm sm:p-4 xl:min-h-0">
-              <label className="relative block">
-                <span className="sr-only">Search products and services</span>
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-xl text-[#7b8b81]"
-                >
-                  ⌕
-                </span>
-                <input
-                  ref={searchRef}
-                  aria-keyshortcuts={ariaKeyShortcuts("F2")}
-                  className="h-12 w-full rounded-xl border-2 border-[#dce4dd] bg-[#f7f9f7] pl-12 pr-16 text-base font-medium outline-none transition placeholder:font-normal placeholder:text-[#97a198] focus:border-[#3f8062] focus:bg-white focus:ring-4 focus:ring-[#3f8062]/10"
-                  onChange={(event) => {
-                    setSearch(event.target.value);
+    useHotkeys(
+        [
+            { keys: 'F2', target: searchRef },
+            ...categories.map((tab) => ({
+                keys: categoryKeys[tab],
+                onTrigger: () => {
+                    setCategory(tab);
                     setSelectedItemIndex(0);
                     setCatalogPage(0);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setSearch("");
-                      event.currentTarget.blur();
-                    }
-                  }}
-                  placeholder="Search products, services, or packages"
-                  type="search"
-                  value={search}
-                />
-                <KeyTag className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2" value="F2" />
-              </label>
+                },
+            })),
+            { keys: 'ArrowUp', onTrigger: () => navigateCatalogPage(-1) },
+            { keys: 'ArrowDown', onTrigger: () => navigateCatalogPage(1) },
+            ...Array.from({ length: 10 }, (_, index) => {
+                const key = index === 9 ? '0' : String(index + 1);
+                return {
+                    keys: key,
+                    onTrigger: () => {
+                        const item = pagedItems[index];
+                        if (!item) return;
+                        setSelectedItemIndex(index);
+                        setPendingItem(item);
+                    },
+                };
+            }),
+        ],
+        hotkeysEnabled,
+    );
 
-              <div className="mt-3 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Catalog categories">
-                {categories.map((tab) => {
-                  const active = category === tab;
-                  return (
-                    <button
-                      key={tab}
-                      aria-keyshortcuts={ariaKeyShortcuts(categoryKeys[tab])}
-                      aria-pressed={active}
-                      className={`min-h-11 shrink-0 rounded-xl px-5 text-sm font-semibold transition ${focusRing} ${
-                        active ? "bg-[#173b32] text-white shadow-sm" : "bg-[#f0f3f0] text-[#526258] hover:bg-[#e6ece7]"
-                      }`}
-                      onClick={() => {
-                        setCategory(tab);
-                        setSelectedItemIndex(0);
-                        setCatalogPage(0);
-                      }}
-                      type="button"
-                    >
-                      <KeyLabel hotkey={categoryKeys[tab]} tone={active ? "onDark" : "onLight"}>
-                        {tab}
-                      </KeyLabel>
-                    </button>
-                  );
-                })}
-                <span
-                  aria-live="polite"
-                  className="ml-auto shrink-0 self-center whitespace-nowrap rounded-xl bg-[#edf3e9] px-4 py-2 text-sm font-medium tabular-nums text-[#40564a]"
-                >
-                  {visibleItems.length ? (
-                    <>
-                      <strong className="text-base font-bold text-[#173b32]">
-                        {catalogPage * pageSize + 1}–{Math.min((catalogPage + 1) * pageSize, visibleItems.length)}
-                      </strong>{" "}
-                      of <strong className="text-base font-bold text-[#173b32]">{visibleItems.length}</strong> items
-                    </>
-                  ) : (
-                    "0 items"
-                  )}
-                </span>
-              </div>
+    const dismissToast = useCallback(() => {
+        toastTimers.current.forEach((timer) => window.clearTimeout(timer));
+        toastTimers.current = [];
+        setToast((current) => (current ? { ...current, open: false } : current));
+        toastTimers.current.push(window.setTimeout(() => setToast(undefined), 550));
+    }, []);
 
-              {catalogError && (
-                <p
-                  role="alert"
-                  className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
-                >
-                  Some catalog items could not be loaded. {catalogError}
-                </p>
-              )}
+    const showToast = useCallback((tone: ToastTone, title: string, message?: string) => {
+        toastTimers.current.forEach((timer) => window.clearTimeout(timer));
+        toastTimers.current = [];
+        const id = Date.now();
+        setToast({ id, tone, title, message, open: false });
+        toastTimers.current.push(
+            window.setTimeout(() => setToast((c) => (c?.id === id ? { ...c, open: true } : c)), 30),
+        );
+        toastTimers.current.push(
+            window.setTimeout(() => setToast((c) => (c?.id === id ? { ...c, open: false } : c)), 5000),
+        );
+        toastTimers.current.push(window.setTimeout(() => setToast((c) => (c?.id === id ? undefined : c)), 5600));
+    }, []);
 
-              {loading ? (
-                <div className="mt-5 min-h-0 flex-1 space-y-2 overflow-hidden">
-                  {Array.from({ length: 8 }, (_, index) => (
-                    <div key={index} className="h-16 animate-pulse rounded-xl bg-[#edf1ed]" />
-                  ))}
-                </div>
-              ) : visibleItems.length ? (
-                <div
-                  ref={catalogGroupRef}
-                  aria-label="Catalog items. Use Arrow Up and Arrow Down to change pages. Press 1 through 9 or 0 to choose an item on this page."
-                  className="mt-3 flex min-h-0 flex-1 flex-col"
-                  role="group"
-                  tabIndex={0}
-                >
-                  <div ref={listRef} className="min-h-0 flex-1 space-y-1.5 overflow-hidden">
-                    {pagedItems.map((item, index) => {
-                      const hotkey = index < 9 ? String(index + 1) : index === 9 ? "0" : undefined;
-                      const selected = index === selectedItemIndex;
-                      return (
-                        <button
-                          key={`${item.kind}-${item.id}`}
-                          ref={(element) => {
-                            itemButtonRefs.current[index] = element;
-                          }}
-                          aria-keyshortcuts={hotkey ? ariaKeyShortcuts(hotkey) : undefined}
-                          aria-pressed={selected}
-                          className={`flex h-[52px] w-full shrink-0 items-center gap-3 rounded-xl border-2 px-4 text-left transition ${
-                            selected
-                              ? "border-[#8bab69] bg-[#f3f8f2]"
-                              : "border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]"
-                          } ${focusRing}`}
-                          onClick={() => openAddItem(item, index)}
-                          onFocus={() => setSelectedItemIndex(index)}
-                          type="button"
+    useEffect(() => () => toastTimers.current.forEach((timer) => window.clearTimeout(timer)), []);
+
+    // Esc dismisses the toast.
+    useHotkeys(toast?.open ? [{ keys: 'Escape', onTrigger: dismissToast }] : [], hotkeysEnabled);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const sources: { path: string; kind: ItemKind }[] = [
+            { path: '/billables?type=product&per_page=100', kind: 'product' },
+            { path: '/billables?type=service&per_page=100', kind: 'service' },
+            { path: '/billables?type=service_package&per_page=100', kind: 'package' },
+        ];
+
+        void Promise.all(
+            sources.map(async ({ path, kind }) => {
+                try {
+                    const response = await api.get<CatalogResponse>(path, controller.signal);
+                    return { items: itemList(response, kind) };
+                } catch (error) {
+                    if (controller.signal.aborted) return { items: [] };
+                    return {
+                        items: [] as CatalogItem[],
+                        error: error instanceof ApiError ? error.message : `Unable to load ${kind}s.`,
+                    };
+                }
+            }),
+        )
+            .then((results) => {
+                if (controller.signal.aborted) return;
+                setItems(results.flatMap((result) => result.items));
+                const errors = results.flatMap((result) => ('error' in result && result.error ? [result.error] : []));
+                if (errors.length) setCatalogError(errors.join(' '));
+                setLoading(false);
+            })
+            .catch((error: unknown) => {
+                if (controller.signal.aborted) return;
+                setCatalogError(error instanceof ApiError ? error.message : 'Unable to load the catalog.');
+                setLoading(false);
+            });
+
+        return () => controller.abort();
+    }, []);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        loadAllPages<ApiCustomer>('/customers', controller.signal)
+            .then((records) => setCustomers(records.map((customer) => ({ id: customer.id, name: customer.nickname }))))
+            .catch((error) => {
+                if (controller.signal.aborted) return;
+                showToast(
+                    'error',
+                    'Customers unavailable',
+                    error instanceof ApiError ? error.message : 'Unable to load customers.',
+                );
+            });
+        return () => controller.abort();
+    }, [showToast]);
+
+    // Staff come from the paginated /staffs endpoint; the list is in `data`.
+    useEffect(() => {
+        const controller = new AbortController();
+        api.get<PaginatedResponse<Staff>>('/staffs?per_page=100', controller.signal)
+            .then((response) => {
+                setStaffs([...response.data].sort((a, b) => a.name.localeCompare(b.name)));
+            })
+            .catch((error) => {
+                if (controller.signal.aborted) return;
+                setStaffError(error instanceof ApiError ? error.message : 'Unable to load staff.');
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) setStaffLoading(false);
+            });
+        return () => controller.abort();
+    }, []);
+
+    useEffect(() => {
+        const controller = new AbortController();
+
+        async function loadCurrentOrder() {
+            try {
+                const orders = await loadAllPages<CustomerOrder>('/orders', controller.signal);
+                setOrders(orders);
+                const current = orders.find((order) => !order.is_held);
+                if (current) {
+                    setActiveOrder(current);
+                } else {
+                    const created = await api.post<CustomerOrder>('/orders', {});
+                    if (!controller.signal.aborted) setActiveOrder(created);
+                }
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                setOrderError(error instanceof ApiError ? error.message : 'Unable to load the current order.');
+            } finally {
+                if (!controller.signal.aborted) setOrderLoading(false);
+            }
+        }
+
+        void loadCurrentOrder();
+        return () => controller.abort();
+    }, []);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        loadTodaysInvoices(controller.signal)
+            .then(setSales)
+            .catch((error) => {
+                if (controller.signal.aborted) return;
+                showToast(
+                    'error',
+                    'Sales unavailable',
+                    error instanceof ApiError ? error.message : 'Unable to load invoices.',
+                );
+            });
+        return () => controller.abort();
+    }, [showToast]);
+
+    useEffect(() => {
+        setClock(new Date());
+        const interval = window.setInterval(() => setClock(new Date()), 1000);
+        return () => window.clearInterval(interval);
+    }, []);
+
+    const cart = useMemo(
+        () => (activeOrder ? cartLinesFor(activeOrder, items, staffs) : []),
+        [activeOrder, items, staffs],
+    );
+    const held = useMemo(
+        () =>
+            orders
+                .filter((order) => order.is_held && (order.items?.length ?? 0) > 0)
+                .map((order) => toHeldOrder(order, items, staffs)),
+        [items, orders, staffs],
+    );
+    const customer = activeOrder?.customer
+        ? { id: activeOrder.customer.id, name: activeOrder.customer.nickname }
+        : undefined;
+
+    const visibleItems = useMemo(() => {
+        const normalizedSearch = search.trim().toLowerCase();
+        const selectedKind = categoryKinds[category];
+
+        return items.filter(
+            (item) =>
+                (!selectedKind || item.kind === selectedKind) &&
+                (!normalizedSearch || item.name.toLowerCase().includes(normalizedSearch)),
+        );
+    }, [category, items, search]);
+
+    const hasList = !loading && visibleItems.length > 0;
+
+    useEffect(() => {
+        const element = listRef.current;
+        if (!element) return;
+
+        const measure = () => {
+            const fit = Math.floor((element.clientHeight + ROW_GAP) / (ROW_HEIGHT + ROW_GAP));
+            setPageSize(Math.max(MIN_PAGE_SIZE, Math.min(MAX_PAGE_SIZE, fit)));
+        };
+
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [hasList]);
+
+    const [pageSize, setPageSize] = useState(MAX_PAGE_SIZE);
+    const [cartPage, setCartPage] = useState(0);
+    const [cartPageSize, setCartPageSize] = useState(MAX_PAGE_SIZE);
+    const cartListRef = useRef<HTMLUListElement>(null);
+    const listRef = useRef<HTMLDivElement>(null);
+
+    const pageCount = Math.ceil(visibleItems.length / pageSize);
+    const pagedItems = visibleItems.slice(catalogPage * pageSize, (catalogPage + 1) * pageSize);
+
+    useEffect(() => {
+        setSelectedItemIndex(0);
+        setCatalogPage(0);
+    }, [category, search]);
+
+    useEffect(() => {
+        setCatalogPage((current) => Math.min(current, Math.max(pageCount - 1, 0)));
+    }, [pageCount]);
+
+    const total = cart.reduce((sum, line) => sum + priceOf(line) * line.quantity, 0);
+    const count = cart.length;
+    const hasItems = cart.length > 0;
+    const todaysSales = sales;
+
+    const cartPageCount = Math.ceil(cart.length / cartPageSize);
+    const pagedCart = cart.slice(cartPage * cartPageSize, (cartPage + 1) * cartPageSize);
+    const hasCart = cart.length > 0;
+    const voidableSales = todaysSales.filter((sale) => sale.status === 'completed' && sale.z_reading_id == null);
+
+    // Fit as many basket rows as the panel height allows.
+    useEffect(() => {
+        const element = cartListRef.current;
+        if (!element) return;
+
+        const measure = () => {
+            const fit = Math.floor((element.clientHeight + CART_ROW_GAP) / (CART_ROW_HEIGHT + CART_ROW_GAP));
+            setCartPageSize(Math.max(1, Math.min(MAX_PAGE_SIZE, fit)));
+        };
+
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [hasCart]);
+
+    // Keep the page valid after removals, and jump to the newest item after an add.
+    useEffect(() => {
+        setCartPage((current) => Math.min(current, Math.max(cartPageCount - 1, 0)));
+    }, [cartPageCount, cart.length]);
+
+    function navigateCartPage(direction: -1 | 1) {
+        setCartPage((current) => Math.max(0, Math.min(current + direction, cartPageCount - 1)));
+    }
+
+    // Hold Delete + 1–9 / 0 removes that row on the current page.
+    useDeleteChord((index) => {
+        if (pagedCart[index]) void removeCartItem(cartPage * cartPageSize + index);
+    }, hotkeysEnabled);
+
+    useHotkeys(
+        [
+            { keys: 'PageUp', onTrigger: () => navigateCartPage(-1) },
+            { keys: 'PageDown', onTrigger: () => navigateCartPage(1) },
+        ],
+        hotkeysEnabled,
+    );
+
+    async function reloadOrder(id: number) {
+        const updated = await api.get<CustomerOrder>(`/orders/${id}`);
+        setActiveOrder(updated);
+        return updated;
+    }
+
+    async function refreshOrders(preferredId?: number) {
+        const records = await loadAllPages<CustomerOrder>('/orders');
+        setOrders(records);
+        const selected =
+            records.find((order) => order.id === preferredId && !order.is_held) ??
+            records.find((order) => !order.is_held);
+        if (selected) return reloadOrder(selected.id);
+
+        const created = await api.post<CustomerOrder>('/orders', {});
+        setOrders((current) => [created, ...current]);
+        setActiveOrder(created);
+        return created;
+    }
+
+    async function confirmAddItem(item: CatalogItem, staff?: Staff) {
+        if (!activeOrder) {
+            showToast('error', 'Order unavailable', orderError ?? 'Wait for the current order to load.');
+            return;
+        }
+
+        try {
+            await api.post(`/orders/${activeOrder.id}/items`, {
+                payable_type: item.kind === 'package' ? 'service_package' : item.kind,
+                payable_id: item.id,
+                quantity: 1,
+                service_provider: staff?.id,
+            });
+            await reloadOrder(activeOrder.id);
+        } catch (error) {
+            showToast(
+                'error',
+                'Item not saved',
+                error instanceof ApiError ? error.message : 'Unable to add this item.',
+            );
+            return;
+        }
+
+        setCartPage(Number.MAX_SAFE_INTEGER); // clamped to the last page by the effect above
+        setPendingItem(undefined);
+        showToast('success', 'Item saved to order', staff ? `${item.name} assigned to ${staff.name}.` : item.name);
+    }
+
+    async function removeCartItem(index: number) {
+        const line = cart[index];
+        if (!activeOrder || !line) return;
+        try {
+            await api.delete(`/orders/${activeOrder.id}/items/${line.orderItemId}`);
+            await reloadOrder(activeOrder.id);
+        } catch (error) {
+            showToast(
+                'error',
+                'Item not removed',
+                error instanceof ApiError ? error.message : 'Unable to remove this item.',
+            );
+        }
+    }
+
+    function openAddItem(item: CatalogItem, index: number) {
+        setSelectedItemIndex(index);
+        setPendingItem(item);
+    }
+
+    function navigateCatalogPage(direction: -1 | 1) {
+        const nextPage = Math.max(0, Math.min(catalogPage + direction, pageCount - 1));
+        if (nextPage === catalogPage) return;
+        catalogGroupRef.current?.focus();
+        setCatalogPage(nextPage);
+        setSelectedItemIndex(0);
+    }
+
+    async function clearOrderItems() {
+        if (!activeOrder) return;
+        try {
+            await api.delete(`/orders/${activeOrder.id}/items`, {});
+            await reloadOrder(activeOrder.id);
+            showToast('info', 'Order items cleared', 'The current order remains open and stored on the server.');
+        } catch (error) {
+            showToast(
+                'error',
+                'Order not cleared',
+                error instanceof ApiError ? error.message : 'Unable to clear this order.',
+            );
+        }
+    }
+
+    async function holdSale() {
+        if (!hasItems || !activeOrder) return;
+        const id = activeOrder.id;
+        try {
+            await api.post(`/orders/${id}/hold`, {});
+            setActiveOrder(undefined);
+            await refreshOrders();
+            showToast('success', `Sale held as order #${id}`, 'Reopen it any time with Open other order.');
+        } catch (error) {
+            showToast(
+                'error',
+                'Order not held',
+                error instanceof ApiError ? error.message : 'Unable to hold this order.',
+            );
+        }
+    }
+
+    async function openHeldOrder(id: number) {
+        const target = held.find((order) => order.id === id);
+        if (!target) return;
+
+        try {
+            if (activeOrder) await api.post(`/orders/${activeOrder.id}/hold`, {});
+            await api.post(`/orders/${id}/unhold`, {});
+            await refreshOrders(id);
+            setModal(null);
+            showToast(
+                'success',
+                `Order #${id} reopened`,
+                hasItems ? `Your current order was held as #${activeOrder?.id}.` : undefined,
+            );
+        } catch (error) {
+            showToast(
+                'error',
+                'Order not reopened',
+                error instanceof ApiError ? error.message : 'Unable to reopen this order.',
+            );
+        }
+    }
+
+    function printDailySales() {
+        if (!todaysSales.length) {
+            showToast('info', 'Nothing to print', 'No sales have been completed today.');
+            return;
+        }
+        printHtml(buildDailyReport(todaysSales, new Date()));
+        const sum = todaysSales.reduce((acc, sale) => acc + sale.total, 0);
+        showToast(
+            'success',
+            'Printing today’s sales',
+            `${todaysSales.length} ${todaysSales.length === 1 ? 'sale' : 'sales'} · ${formatPrice(sum)}`,
+        );
+    }
+
+    const closeModal = useCallback(() => setModal(null), []);
+
+    async function selectCustomer(next?: Customer) {
+        if (!activeOrder) return;
+        try {
+            let selected = next;
+            if (selected && !selected.id) {
+                const created = await api.post<ApiCustomer>('/customers', { nickname: selected.name });
+                const persistedCustomer = { id: created.id, name: created.nickname };
+                selected = persistedCustomer;
+                setCustomers((current) => [persistedCustomer, ...current]);
+            }
+
+            const updated = await api.patch<CustomerOrder>(`/orders/${activeOrder.id}`, {
+                customer_id: selected?.id ?? null,
+            });
+            setActiveOrder(updated);
+            setModal(null);
+            showToast(
+                selected ? 'success' : 'info',
+                selected ? 'Customer added' : 'Customer removed',
+                selected ? `${selected.name} is attached to this order.` : 'This order continues as a walk-in.',
+            );
+        } catch (error) {
+            showToast(
+                'error',
+                'Customer not saved',
+                error instanceof ApiError ? error.message : 'Unable to update this order.',
+            );
+        }
+    }
+
+    async function completeSale(payment: Payment) {
+        if (!activeOrder || checkoutProcessing) return;
+        setCheckoutProcessing(true);
+        setCheckoutError(undefined);
+
+        try {
+            const invoice = await api.post<ApiInvoice>('/invoices', {
+                customer_order_id: activeOrder.id,
+                payment_method: payment.method === 'E-wallet' ? 'e_wallet' : payment.method.toLowerCase(),
+                cash_received: payment.method === 'Cash' ? payment.tendered : undefined,
+            });
+            setSales((current) => [toSaleRecord(invoice), ...current.filter((sale) => sale.id !== invoice.id)]);
+            setModal(null);
+            setActiveOrder(undefined);
+            const change =
+                payment.method === 'Cash' ? Math.max(0, payment.tendered - Number(invoice.net_amount_payable)) : 0;
+            showToast(
+                'success',
+                'Sale completed',
+                `Invoice #${invoice.serial_number} · ${formatPrice(Number(invoice.net_amount_payable))} paid by ${payment.method.toLowerCase()}${change > 0 ? ` · change ${formatPrice(change)}` : ''}.`,
+            );
+            try {
+                await refreshOrders();
+            } catch (error) {
+                showToast(
+                    'error',
+                    'New order unavailable',
+                    error instanceof ApiError ? error.message : 'Create the next order before continuing.',
+                );
+            }
+        } catch (error) {
+            setCheckoutError(error instanceof ApiError ? error.message : 'Unable to complete checkout.');
+        } finally {
+            setCheckoutProcessing(false);
+        }
+    }
+
+    async function voidInvoice(details: { manager_employee_id: string; manager_pin: string; reason: string }) {
+        if (!selectedVoidInvoice || voidProcessing) return;
+        const invoice = selectedVoidInvoice;
+        setVoidProcessing(true);
+        setVoidError(undefined);
+
+        try {
+            await api.post(`/invoices/${invoice.id}/void`, details);
+            setModal(null);
+            setSelectedVoidInvoice(undefined);
+            showToast(
+                'success',
+                'Invoice voided',
+                `A void adjustment was recorded for invoice #${invoice.serial_number}.`,
+            );
+            try {
+                setSales(await loadTodaysInvoices());
+            } catch (error) {
+                showToast(
+                    'error',
+                    'Sales refresh failed',
+                    error instanceof ApiError ? error.message : 'Reload the page to refresh invoices.',
+                );
+            }
+        } catch (error) {
+            setVoidError(error instanceof ApiError ? error.message : 'Unable to void this invoice.');
+        } finally {
+            setVoidProcessing(false);
+        }
+    }
+
+    /**
+     * The action grid. To move or add a tile, change its `cell` (1-based row/col, optional rowSpan/colSpan).
+     * Unclaimed cells show as empty slots; overlapping or out-of-grid tiles log a console warning.
+     */
+    const actions: ActionTileConfig[] = [
+        {
+            id: 'customer',
+            label: customer ? customer.name : 'Add customer',
+            hint: customer ? 'Change customer' : undefined,
+            hotkey: 'F1',
+            cell: { row: 1, col: 1 },
+            tone: 'neutral',
+            onTrigger: () => setModal('customer'),
+        },
+        {
+            id: 'hold',
+            label: 'Hold sale',
+            hotkey: 'F4',
+            cell: { row: 1, col: 2 },
+            tone: 'neutral',
+            disabled: !hasItems,
+            disabledReason: 'Add items first',
+            onTrigger: holdSale,
+        },
+        {
+            id: 'open-order',
+            label: 'Open other order',
+            hint: `${held.length} on hold`,
+            hotkey: 'F6',
+            cell: { row: 1, col: 3 },
+            tone: 'neutral',
+            disabled: held.length === 0,
+            disabledReason: 'No held orders',
+            onTrigger: () => setModal('held'),
+        },
+        {
+            id: 'void',
+            label: 'Void invoice',
+            hotkey: 'F3',
+            cell: { row: 1, col: 4 },
+            tone: 'danger',
+            disabled: voidableSales.length === 0,
+            disabledReason: 'No eligible invoices',
+            onTrigger: () => setModal('void-picker'),
+        },
+        {
+            id: 'print',
+            label: 'Print today’s sales',
+            hint: `${todaysSales.length} ${todaysSales.length === 1 ? 'sale' : 'sales'} today`,
+            hotkey: 'F8',
+            cell: { row: 2, col: 1 },
+            tone: 'neutral',
+            disabled: todaysSales.length === 0,
+            disabledReason: 'No sales yet today',
+            onTrigger: printDailySales,
+        },
+        {
+            id: 'clear',
+            label: 'Clear order items',
+            hotkey: 'F7',
+            cell: { row: 2, col: 2 },
+            tone: 'danger',
+            disabled: !hasItems,
+            disabledReason: 'Add items first',
+            onTrigger: clearOrderItems,
+        },
+        {
+            id: 'checkout',
+            label: 'Checkout',
+            hint: hasItems ? formatPrice(total) : undefined,
+            hotkey: 'F10',
+            cell: { row: 2, col: 3, rowSpan: 2, colSpan: 2 },
+            tone: 'primary',
+            disabled: !hasItems,
+            disabledReason: 'Add items first',
+            onTrigger: () => setModal('checkout'),
+        },
+        {
+            id: 'adjustment',
+            label: 'Discount / return',
+            hotkey: 'F9',
+            cell: { row: 3, col: 1, colSpan: 2 },
+            tone: 'warning',
+            disabled: true,
+            disabledReason: 'Use a formal adjustment workflow',
+            onTrigger: () => undefined,
+        },
+    ];
+
+    return (
+        <>
+            <Head title="Point of sale" />
+            <ToastPanel toast={toast} onClose={dismissToast} />
+            <div className="min-h-screen bg-[#eceeeb] text-[#202923]">
+                <header className="flex h-[72px] items-center justify-between border-b border-[#daddd8] bg-white px-4 sm:px-7">
+                    <div className="flex items-center gap-4">
+                        <Link
+                            href="/bo"
+                            aria-label="Return to workspace"
+                            className={`grid size-11 place-items-center rounded-xl bg-[#173b32] text-lg font-black text-[#d6f36a] transition hover:bg-[#245347] ${focusRing}`}
                         >
-                          {hotkey && <KeyTag value={hotkey} />}
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-semibold leading-5 text-[#29382f] sm:text-base">
-                              {item.name}
-                            </span>
-                            <span className="mt-0.5 flex items-center gap-1.5">
-                              <KindPill kind={item.kind} />
-                              <IdPill id={item.id} />
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-sm font-bold tabular-nums text-[#315b45] sm:text-base">
-                            {formatPrice(priceOf(item))}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <nav aria-label="Catalog pagination" className="mt-2 flex items-center justify-between">
-                    <button
-                      aria-keyshortcuts={ariaKeyShortcuts("ArrowUp")}
-                      className={secondaryButton}
-                      disabled={catalogPage === 0}
-                      onClick={() => navigateCatalogPage(-1)}
-                      type="button"
-                    >
-                      <KeyLabel hotkey="ArrowUp">Previous</KeyLabel>
-                    </button>
-                    <span aria-live="polite" className="text-sm font-medium text-[#526258]">
-                      Page {catalogPage + 1} of {pageCount}
-                    </span>
-                    <button
-                      aria-keyshortcuts={ariaKeyShortcuts("ArrowDown")}
-                      className={secondaryButton}
-                      disabled={catalogPage >= pageCount - 1}
-                      onClick={() => navigateCatalogPage(1)}
-                      type="button"
-                    >
-                      <KeyLabel hotkey="ArrowDown">Next</KeyLabel>
-                    </button>
-                  </nav>
-                </div>
-              ) : (
-                <div className="grid flex-1 place-items-center py-12 text-center">
-                  <div>
-                    <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#f0f4ef] text-2xl text-[#819187]">
-                      {loading ? "…" : "⌕"}
-                    </span>
-                    <h2 className="mt-4 text-base font-semibold text-[#35483d]">
-                      {search ? "No matching items" : "No items in this category"}
-                    </h2>
-                    <p className="mt-1 max-w-xs text-sm leading-6 text-[#849188]">
-                      {search
-                        ? "Try another search term or choose a different category."
-                        : "Catalog items will appear here when they are available."}
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <section aria-label="Actions" className="rounded-2xl border border-black/40 bg-[#1b241f] p-3 sm:p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-bold text-white">Actions</h2>
-                  <p className="mt-1 text-xs text-white/75">Tap a tile or press the key shown on it</p>
-                </div>
-                <ActionLegend />
-              </div>
-              <ActionGrid actions={actions} hotkeysEnabled={hotkeysEnabled} />
-            </section>
-          </section>
-
-          <aside
-            className="flex min-h-[420px] flex-col rounded-2xl border border-[#dce1dc] bg-white p-4 shadow-sm sm:p-5"
-            aria-label="Current sale"
-          >
-            <div className="flex items-center justify-between border-b border-[#edf0ed] pb-4">
-              <div className="min-w-0">
-                <h2 className="flex items-center">
-                  <svg
-                    aria-hidden="true"
-                    className="size-12 text-[#173b32]"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path d="M3 9h18l-1.6 9.1a2 2 0 0 1-2 1.7H6.6a2 2 0 0 1-2-1.7L3 9Z" />
-                    <path d="M8 9l3-5M16 9l-3-5" />
-                    <path d="M10 13v3M14 13v3" />
-                  </svg>
-                  <span className="sr-only">Current sale</span>
-                </h2>
-                <p className="mt-1.5 flex min-w-0 items-center gap-2">
-                  {customer ? (
-                    <>
-                      <Pill className="bg-[#173b32] text-white">Customer</Pill>
-                      <span className="truncate text-base font-bold text-[#173b32]" title={customer.name}>
-                        {customer.name}
-                      </span>
-                    </>
-                  ) : (
-                    <Pill className="border border-dashed border-[#c9cfca] text-[#8a968e]">Walk-in</Pill>
-                  )}
-                </p>
-              </div>
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#edf3e9] text-sm font-bold text-[#55724d]">
-                {count}
-              </span>
-            </div>
-
-            {cart.length ? (
-              <>
-                <ul ref={cartListRef} className="mt-3 min-h-0 flex-1 space-y-1.5 overflow-hidden">
-                  {pagedCart.map((line, index) => {
-                    const cartIndex = cartPage * cartPageSize + index;
-                    const digit = index < 9 ? String(index + 1) : index === 9 ? "0" : undefined;
-                    return (
-                      <li
-                        key={`${line.kind}-${line.id}-${cartIndex}`}
-                        className="flex h-16 items-center gap-2 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-3"
-                      >
-                        {digit && <ChordTag digit={digit} />}
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold leading-5 text-[#29382f]">{line.name}</p>
-                          <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
-                            <KindPill kind={line.kind} />
-                            <IdPill id={line.id} />
-                            <StaffPill staff={line.staff} />
-                          </div>
+                            Q
+                        </Link>
+                        <div>
+                            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#728078]">
+                                Quarta point of sale
+                            </p>
+                            <h1 className="text-lg font-semibold tracking-tight text-[#172a24]">
+                                {orderLoading
+                                    ? 'Loading order…'
+                                    : activeOrder
+                                      ? `Order #${activeOrder.id} · server saved`
+                                      : 'New sale'}
+                            </h1>
                         </div>
-                        <p className="shrink-0 text-sm font-bold tabular-nums text-[#35483d]">
-                          {formatPrice(priceOf(line))}
-                        </p>
-                        <button
-                          aria-keyshortcuts={digit ? `Delete+${digit}` : undefined}
-                          aria-label={`Remove item ${cartIndex + 1}: ${line.name}`}
-                          className={`grid size-10 shrink-0 place-items-center rounded-lg border border-[#dce4dd] text-lg font-semibold text-[#40564a] transition hover:bg-[#f0f5ef] ${focusRing}`}
-                          onClick={() => removeCartItem(cartIndex)}
-                          type="button"
+                    </div>
+                    <div className="flex items-center gap-4 text-right sm:gap-8">
+                        <div>
+                            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8a968e]">Date</p>
+                            <p className="mt-1 text-sm font-semibold tabular-nums">
+                                {clock ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium' }).format(clock) : '—'}
+                            </p>
+                        </div>
+                        <div>
+                            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8a968e]">Time</p>
+                            <p className="mt-1 min-w-[5.5rem] text-sm font-semibold tabular-nums">
+                                {clock ? new Intl.DateTimeFormat('en-PH', { timeStyle: 'short' }).format(clock) : '—'}
+                            </p>
+                        </div>
+                        <Link
+                            href="/logout"
+                            method="post"
+                            as="button"
+                            className="rounded-lg px-3 py-2 text-sm font-medium text-[#52655a] transition hover:bg-[#f0f4f1] hover:text-[#173b32]"
                         >
-                          ×
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-                <nav aria-label="Basket pagination" className="mt-2 flex items-center justify-between gap-2">
-                  <button
-                    aria-keyshortcuts={ariaKeyShortcuts("PageUp")}
-                    className={cartPagerButton}
-                    disabled={cartPage === 0}
-                    onClick={() => navigateCartPage(-1)}
-                    type="button"
-                  >
-                    <KeyLabel hotkey="PageUp">Prev</KeyLabel>
-                  </button>
-                  <span aria-live="polite" className="text-sm font-medium tabular-nums text-[#526258]">
-                    {cartPage + 1} / {cartPageCount}
-                  </span>
-                  <button
-                    aria-keyshortcuts={ariaKeyShortcuts("PageDown")}
-                    className={cartPagerButton}
-                    disabled={cartPage >= cartPageCount - 1}
-                    onClick={() => navigateCartPage(1)}
-                    type="button"
-                  >
-                    <KeyLabel hotkey="PageDown">Next</KeyLabel>
-                  </button>
-                </nav>
-              </>
-            ) : (
-              <div className="grid flex-1 place-items-center py-10 text-center">
-                <div>
-                  <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#f0f4ef] text-2xl text-[#819187]">
-                    +
-                  </span>
-                  <h3 className="mt-4 text-sm font-semibold text-[#35483d]">Your sale is empty</h3>
-                  <p className="mt-1 max-w-[220px] text-sm leading-6 text-[#849188]">
-                    Tap a product or service to add it to the sale.
-                  </p>
-                </div>
-              </div>
-            )}
+                            Sign out
+                        </Link>
+                    </div>
+                </header>
 
-            <div className="mt-4 rounded-2xl bg-[#e8f0e6] p-5 sm:p-6">
-              <div className="flex items-center justify-between text-sm font-medium text-[#58705c]">
-                <span>Subtotal</span>
-                <span className="tabular-nums">{formatPrice(total)}</span>
-              </div>
-              <div className="mt-3 flex items-end justify-between border-t border-[#cfddce] pt-4">
-                <span className="text-sm font-bold text-[#36513b]">Total due</span>
-                <span className="text-3xl font-bold tracking-tight tabular-nums text-[#244b34]">
-                  {formatPrice(total)}
-                </span>
-              </div>
+                <main className="mx-auto grid min-h-[calc(100vh-72px)] max-w-[1800px] gap-3 p-3 sm:p-4 xl:h-[calc(100dvh-72px)] xl:min-h-0 xl:grid-cols-[minmax(0,1.9fr)_minmax(360px,0.8fr)] xl:grid-rows-[minmax(0,1fr)] xl:gap-4 xl:p-4">
+                    <section className="flex min-h-[650px] flex-col gap-3 xl:min-h-0" aria-label="Catalog">
+                        <div className="flex min-h-[420px] flex-1 flex-col rounded-2xl border border-[#dce1dc] bg-white p-3 shadow-sm sm:p-4 xl:min-h-0">
+                            <label className="relative block">
+                                <span className="sr-only">Search products and services</span>
+                                <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-xl text-[#7b8b81]"
+                                >
+                                    ⌕
+                                </span>
+                                <input
+                                    ref={searchRef}
+                                    aria-keyshortcuts={ariaKeyShortcuts('F2')}
+                                    className="h-12 w-full rounded-xl border-2 border-[#dce4dd] bg-[#f7f9f7] pl-12 pr-16 text-base font-medium outline-none transition placeholder:font-normal placeholder:text-[#97a198] focus:border-[#3f8062] focus:bg-white focus:ring-4 focus:ring-[#3f8062]/10"
+                                    onChange={(event) => {
+                                        setSearch(event.target.value);
+                                        setSelectedItemIndex(0);
+                                        setCatalogPage(0);
+                                    }}
+                                    onKeyDown={(event) => {
+                                        if (event.key === 'Escape') {
+                                            setSearch('');
+                                            event.currentTarget.blur();
+                                        }
+                                    }}
+                                    placeholder="Search products, services, or packages"
+                                    type="search"
+                                    value={search}
+                                />
+                                <KeyTag
+                                    className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2"
+                                    value="F2"
+                                />
+                            </label>
+
+                            <div
+                                className="mt-3 flex gap-2 overflow-x-auto pb-1"
+                                role="group"
+                                aria-label="Catalog categories"
+                            >
+                                {categories.map((tab) => {
+                                    const active = category === tab;
+                                    return (
+                                        <button
+                                            key={tab}
+                                            aria-keyshortcuts={ariaKeyShortcuts(categoryKeys[tab])}
+                                            aria-pressed={active}
+                                            className={`min-h-11 shrink-0 rounded-xl px-5 text-sm font-semibold transition ${focusRing} ${
+                                                active
+                                                    ? 'bg-[#173b32] text-white shadow-sm'
+                                                    : 'bg-[#f0f3f0] text-[#526258] hover:bg-[#e6ece7]'
+                                            }`}
+                                            onClick={() => {
+                                                setCategory(tab);
+                                                setSelectedItemIndex(0);
+                                                setCatalogPage(0);
+                                            }}
+                                            type="button"
+                                        >
+                                            <KeyLabel hotkey={categoryKeys[tab]} tone={active ? 'onDark' : 'onLight'}>
+                                                {tab}
+                                            </KeyLabel>
+                                        </button>
+                                    );
+                                })}
+                                <span
+                                    aria-live="polite"
+                                    className="ml-auto shrink-0 self-center whitespace-nowrap rounded-xl bg-[#edf3e9] px-4 py-2 text-sm font-medium tabular-nums text-[#40564a]"
+                                >
+                                    {visibleItems.length ? (
+                                        <>
+                                            <strong className="text-base font-bold text-[#173b32]">
+                                                {catalogPage * pageSize + 1}–
+                                                {Math.min((catalogPage + 1) * pageSize, visibleItems.length)}
+                                            </strong>{' '}
+                                            of{' '}
+                                            <strong className="text-base font-bold text-[#173b32]">
+                                                {visibleItems.length}
+                                            </strong>{' '}
+                                            items
+                                        </>
+                                    ) : (
+                                        '0 items'
+                                    )}
+                                </span>
+                            </div>
+
+                            {catalogError && (
+                                <p
+                                    role="alert"
+                                    className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+                                >
+                                    Some catalog items could not be loaded. {catalogError}
+                                </p>
+                            )}
+                            {orderError && (
+                                <p
+                                    role="alert"
+                                    className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                                >
+                                    The order could not be loaded. {orderError}
+                                </p>
+                            )}
+
+                            {loading ? (
+                                <div className="mt-5 min-h-0 flex-1 space-y-2 overflow-hidden">
+                                    {Array.from({ length: 8 }, (_, index) => (
+                                        <div key={index} className="h-16 animate-pulse rounded-xl bg-[#edf1ed]" />
+                                    ))}
+                                </div>
+                            ) : visibleItems.length ? (
+                                <div
+                                    ref={catalogGroupRef}
+                                    aria-label="Catalog items. Use Arrow Up and Arrow Down to change pages. Press 1 through 9 or 0 to choose an item on this page."
+                                    className="mt-3 flex min-h-0 flex-1 flex-col"
+                                    role="group"
+                                    tabIndex={0}
+                                >
+                                    <div ref={listRef} className="min-h-0 flex-1 space-y-1.5 overflow-hidden">
+                                        {pagedItems.map((item, index) => {
+                                            const hotkey =
+                                                index < 9 ? String(index + 1) : index === 9 ? '0' : undefined;
+                                            const selected = index === selectedItemIndex;
+                                            return (
+                                                <button
+                                                    key={`${item.kind}-${item.id}`}
+                                                    ref={(element) => {
+                                                        itemButtonRefs.current[index] = element;
+                                                    }}
+                                                    aria-keyshortcuts={hotkey ? ariaKeyShortcuts(hotkey) : undefined}
+                                                    aria-pressed={selected}
+                                                    className={`flex h-[52px] w-full shrink-0 items-center gap-3 rounded-xl border-2 px-4 text-left transition ${
+                                                        selected
+                                                            ? 'border-[#8bab69] bg-[#f3f8f2]'
+                                                            : 'border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]'
+                                                    } ${focusRing}`}
+                                                    disabled={orderLoading || !activeOrder}
+                                                    onClick={() => openAddItem(item, index)}
+                                                    onFocus={() => setSelectedItemIndex(index)}
+                                                    type="button"
+                                                >
+                                                    {hotkey && <KeyTag value={hotkey} />}
+                                                    <span className="min-w-0 flex-1">
+                                                        <span className="block truncate text-sm font-semibold leading-5 text-[#29382f] sm:text-base">
+                                                            {item.name}
+                                                        </span>
+                                                        <span className="mt-0.5 flex items-center gap-1.5">
+                                                            <KindPill kind={item.kind} />
+                                                            <IdPill id={item.id} />
+                                                        </span>
+                                                    </span>
+                                                    <span className="shrink-0 text-sm font-bold tabular-nums text-[#315b45] sm:text-base">
+                                                        {formatPrice(priceOf(item))}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    <nav
+                                        aria-label="Catalog pagination"
+                                        className="mt-2 flex items-center justify-between"
+                                    >
+                                        <button
+                                            aria-keyshortcuts={ariaKeyShortcuts('ArrowUp')}
+                                            className={secondaryButton}
+                                            disabled={catalogPage === 0}
+                                            onClick={() => navigateCatalogPage(-1)}
+                                            type="button"
+                                        >
+                                            <KeyLabel hotkey="ArrowUp">Previous</KeyLabel>
+                                        </button>
+                                        <span aria-live="polite" className="text-sm font-medium text-[#526258]">
+                                            Page {catalogPage + 1} of {pageCount}
+                                        </span>
+                                        <button
+                                            aria-keyshortcuts={ariaKeyShortcuts('ArrowDown')}
+                                            className={secondaryButton}
+                                            disabled={catalogPage >= pageCount - 1}
+                                            onClick={() => navigateCatalogPage(1)}
+                                            type="button"
+                                        >
+                                            <KeyLabel hotkey="ArrowDown">Next</KeyLabel>
+                                        </button>
+                                    </nav>
+                                </div>
+                            ) : (
+                                <div className="grid flex-1 place-items-center py-12 text-center">
+                                    <div>
+                                        <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#f0f4ef] text-2xl text-[#819187]">
+                                            {loading ? '…' : '⌕'}
+                                        </span>
+                                        <h2 className="mt-4 text-base font-semibold text-[#35483d]">
+                                            {search ? 'No matching items' : 'No items in this category'}
+                                        </h2>
+                                        <p className="mt-1 max-w-xs text-sm leading-6 text-[#849188]">
+                                            {search
+                                                ? 'Try another search term or choose a different category.'
+                                                : 'Catalog items will appear here when they are available.'}
+                                        </p>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <section
+                            aria-label="Actions"
+                            className="rounded-2xl border border-black/40 bg-[#1b241f] p-3 sm:p-4"
+                        >
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                    <h2 className="text-sm font-bold text-white">Actions</h2>
+                                    <p className="mt-1 text-xs text-white/75">
+                                        Tap a tile or press the key shown on it
+                                    </p>
+                                </div>
+                                <ActionLegend />
+                            </div>
+                            <ActionGrid actions={actions} hotkeysEnabled={hotkeysEnabled} />
+                        </section>
+                    </section>
+
+                    <aside
+                        className="flex min-h-[420px] flex-col rounded-2xl border border-[#dce1dc] bg-white p-4 shadow-sm sm:p-5"
+                        aria-label="Current sale"
+                    >
+                        <div className="flex items-center justify-between border-b border-[#edf0ed] pb-4">
+                            <div className="min-w-0">
+                                <h2 className="flex items-center">
+                                    <svg
+                                        aria-hidden="true"
+                                        className="size-12 text-[#173b32]"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth="2"
+                                        viewBox="0 0 24 24"
+                                    >
+                                        <path d="M3 9h18l-1.6 9.1a2 2 0 0 1-2 1.7H6.6a2 2 0 0 1-2-1.7L3 9Z" />
+                                        <path d="M8 9l3-5M16 9l-3-5" />
+                                        <path d="M10 13v3M14 13v3" />
+                                    </svg>
+                                    <span className="sr-only">Current sale</span>
+                                </h2>
+                                <p className="mt-1.5 flex min-w-0 items-center gap-2">
+                                    {customer ? (
+                                        <>
+                                            <Pill className="bg-[#173b32] text-white">Customer</Pill>
+                                            <span
+                                                className="truncate text-base font-bold text-[#173b32]"
+                                                title={customer.name}
+                                            >
+                                                {customer.name}
+                                            </span>
+                                        </>
+                                    ) : (
+                                        <Pill className="border border-dashed border-[#c9cfca] text-[#8a968e]">
+                                            Walk-in
+                                        </Pill>
+                                    )}
+                                </p>
+                            </div>
+                            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#edf3e9] text-sm font-bold text-[#55724d]">
+                                {count}
+                            </span>
+                        </div>
+
+                        {cart.length ? (
+                            <>
+                                <ul ref={cartListRef} className="mt-3 min-h-0 flex-1 space-y-1.5 overflow-hidden">
+                                    {pagedCart.map((line, index) => {
+                                        const cartIndex = cartPage * cartPageSize + index;
+                                        const digit = index < 9 ? String(index + 1) : index === 9 ? '0' : undefined;
+                                        return (
+                                            <li
+                                                key={`${line.kind}-${line.id}-${cartIndex}`}
+                                                className="flex h-16 items-center gap-2 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-3"
+                                            >
+                                                {digit && <ChordTag digit={digit} />}
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="truncate text-sm font-semibold leading-5 text-[#29382f]">
+                                                        {line.name}
+                                                    </p>
+                                                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                                                        <KindPill kind={line.kind} />
+                                                        <IdPill id={line.id} />
+                                                        <StaffPill staff={line.staff} />
+                                                    </div>
+                                                </div>
+                                                <p className="shrink-0 text-sm font-bold tabular-nums text-[#35483d]">
+                                                    {formatPrice(priceOf(line))}
+                                                </p>
+                                                <button
+                                                    aria-keyshortcuts={digit ? `Delete+${digit}` : undefined}
+                                                    aria-label={`Remove item ${cartIndex + 1}: ${line.name}`}
+                                                    className={`grid size-10 shrink-0 place-items-center rounded-lg border border-[#dce4dd] text-lg font-semibold text-[#40564a] transition hover:bg-[#f0f5ef] ${focusRing}`}
+                                                    onClick={() => removeCartItem(cartIndex)}
+                                                    type="button"
+                                                >
+                                                    ×
+                                                </button>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                                <nav
+                                    aria-label="Basket pagination"
+                                    className="mt-2 flex items-center justify-between gap-2"
+                                >
+                                    <button
+                                        aria-keyshortcuts={ariaKeyShortcuts('PageUp')}
+                                        className={cartPagerButton}
+                                        disabled={cartPage === 0}
+                                        onClick={() => navigateCartPage(-1)}
+                                        type="button"
+                                    >
+                                        <KeyLabel hotkey="PageUp">Prev</KeyLabel>
+                                    </button>
+                                    <span
+                                        aria-live="polite"
+                                        className="text-sm font-medium tabular-nums text-[#526258]"
+                                    >
+                                        {cartPage + 1} / {cartPageCount}
+                                    </span>
+                                    <button
+                                        aria-keyshortcuts={ariaKeyShortcuts('PageDown')}
+                                        className={cartPagerButton}
+                                        disabled={cartPage >= cartPageCount - 1}
+                                        onClick={() => navigateCartPage(1)}
+                                        type="button"
+                                    >
+                                        <KeyLabel hotkey="PageDown">Next</KeyLabel>
+                                    </button>
+                                </nav>
+                            </>
+                        ) : (
+                            <div className="grid flex-1 place-items-center py-10 text-center">
+                                <div>
+                                    <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#f0f4ef] text-2xl text-[#819187]">
+                                        +
+                                    </span>
+                                    <h3 className="mt-4 text-sm font-semibold text-[#35483d]">Your sale is empty</h3>
+                                    <p className="mt-1 max-w-[220px] text-sm leading-6 text-[#849188]">
+                                        Tap a product or service to add it to the sale.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="mt-4 rounded-2xl bg-[#e8f0e6] p-5 sm:p-6">
+                            <div className="flex items-center justify-between text-sm font-medium text-[#58705c]">
+                                <span>Subtotal</span>
+                                <span className="tabular-nums">{formatPrice(total)}</span>
+                            </div>
+                            <div className="mt-3 flex items-end justify-between border-t border-[#cfddce] pt-4">
+                                <span className="text-sm font-bold text-[#36513b]">Total due</span>
+                                <span className="text-3xl font-bold tracking-tight tabular-nums text-[#244b34]">
+                                    {formatPrice(total)}
+                                </span>
+                            </div>
+                        </div>
+                    </aside>
+                </main>
             </div>
-          </aside>
-        </main>
-      </div>
 
-      {modal === "customer" && (
-        <CustomerModal current={customer} customers={customers} onClose={closeModal} onSelect={selectCustomer} />
-      )}
-      {modal === "held" && (
-        <HeldOrdersModal orders={held} hasCurrentSale={hasItems} onClose={closeModal} onOpen={openHeldOrder} />
-      )}
-      {(modal === "checkout" || modal === "adjustment") && (
-        <CheckoutModal
-          adjustable={modal === "adjustment"}
-          customer={customer}
-          onClose={closeModal}
-          onConfirm={completeSale}
-          subtotal={total}
-        />
-      )}
-      {pendingItem && (
-        <AddItemModal
-          item={pendingItem}
-          staffs={staffs}
-          staffLoading={staffLoading}
-          staffError={staffError}
-          onClose={() => setPendingItem(undefined)}
-          onConfirm={(staff) => confirmAddItem(pendingItem, staff)}
-        />
-      )}
-    </>
-  );
+            {modal === 'customer' && (
+                <CustomerModal
+                    current={customer}
+                    customers={customers}
+                    onClose={closeModal}
+                    onSelect={selectCustomer}
+                />
+            )}
+            {modal === 'held' && (
+                <HeldOrdersModal orders={held} hasCurrentSale={hasItems} onClose={closeModal} onOpen={openHeldOrder} />
+            )}
+            {modal === 'checkout' && (
+                <CheckoutModal
+                    adjustable={false}
+                    customer={customer}
+                    onClose={closeModal}
+                    onConfirm={completeSale}
+                    subtotal={total}
+                    processing={checkoutProcessing}
+                    error={checkoutError}
+                />
+            )}
+            {modal === 'void-picker' && (
+                <VoidInvoicePicker
+                    invoices={voidableSales}
+                    onClose={closeModal}
+                    onSelect={(invoice) => {
+                        setSelectedVoidInvoice(invoice);
+                        setVoidError(undefined);
+                        setModal('void-confirm');
+                    }}
+                />
+            )}
+            {modal === 'void-confirm' && selectedVoidInvoice && (
+                <VoidInvoiceModal
+                    invoice={selectedVoidInvoice}
+                    processing={voidProcessing}
+                    error={voidError}
+                    onClose={() => {
+                        setSelectedVoidInvoice(undefined);
+                        setModal(null);
+                    }}
+                    onConfirm={voidInvoice}
+                />
+            )}
+            {pendingItem && (
+                <AddItemModal
+                    item={pendingItem}
+                    staffs={staffs}
+                    staffLoading={staffLoading}
+                    staffError={staffError}
+                    onClose={() => setPendingItem(undefined)}
+                    onConfirm={(staff) => confirmAddItem(pendingItem, staff)}
+                />
+            )}
+        </>
+    );
 }

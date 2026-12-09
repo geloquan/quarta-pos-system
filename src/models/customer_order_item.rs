@@ -11,6 +11,7 @@ pub struct CustomerOrderItem {
   pub payable_type: String,
   pub payable_id: i64,
   pub quantity: i64,
+  pub service_provider: Option<i64>,
   pub created_at: Timestamp,
   pub updated_at: Timestamp,
 
@@ -27,6 +28,7 @@ impl CustomerOrderItemFactory {
       payable_type: "product",
       payable_id: fake.number(1..=100),
       quantity: fake.number(1..=5),
+      service_provider: None::<i64>,
       customer_order: CustomerOrder::factory(),
     })
   }

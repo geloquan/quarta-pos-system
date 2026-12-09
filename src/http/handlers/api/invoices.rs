@@ -4,18 +4,48 @@ use laravel::hash::Password;
 use laravel::http::Created;
 use laravel::model::{create, update as model_update};
 use laravel::numeric::Decimal;
+use laravel::pagination::Paginator;
 use laravel::prelude::*;
 
 use crate::models::{
-  CustomerOrder, CustomerOrderItem, Invoice, InvoiceAdjustment, InvoiceAdjustmentType, InvoiceItem,
-  InvoiceSerialCounter, InvoiceStatus, Product, Role, Service, ServicePackage, User,
+  CustomerOrder, CustomerOrderItem, CustomerOrderPayment, Invoice, InvoiceAdjustment, InvoiceAdjustmentType,
+  InvoiceItem, InvoiceSerialCounter, InvoiceStatus, Product, Role, Service, ServicePackage, User,
 };
+
+#[laravel::query]
+pub struct InvoiceFilters {
+  #[default = 1]
+  #[validate(min_value(1))]
+  pub page: u32,
+  #[default = 100]
+  #[validate(min_value(1), max_value(100))]
+  pub per_page: u32,
+}
+
+pub async fn index(
+  Authenticated(user): Authenticated<User>,
+  Query(filters): Query<InvoiceFilters>,
+) -> laravel::Result<Json<Paginator<Invoice>>> {
+  let invoices = Invoice::query()
+    .filter((user.role == Role::Staff).then(|| Invoice::cashier_user_id.eq(user.id)))
+    .order_by(Invoice::created_at.desc())
+    .order_by(Invoice::id.desc())
+    .paginate(u64::from(filters.per_page))
+    .page(Some(u64::from(filters.page)))
+    .await?
+    .with_query_string();
+
+  Ok(Json(invoices))
+}
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Checkout {
   #[validate(required, exists(CustomerOrder::id))]
   pub customer_order_id: i64,
+  #[validate(max_length(20))]
+  pub payment_method: Option<String>,
+  pub cash_received: Option<Decimal>,
 }
 
 pub async fn store(
@@ -127,6 +157,37 @@ pub async fn store(
       })
       .await?;
     }
+
+    if let Some(method) = input.payment_method {
+      if !matches!(method.as_str(), "cash" | "card" | "e_wallet") {
+        laravel::abort!(422);
+      }
+      if method == "cash"
+        && input
+          .cash_received
+          .as_ref()
+          .is_none_or(|received| received < &invoice.net_amount_payable)
+      {
+        laravel::abort!(422);
+      }
+
+      let amount = amount_in_minor_units(&invoice.net_amount_payable)?;
+      create!(CustomerOrderPayment {
+        customer_order_id: order.id,
+        method,
+        amount,
+        reference: None::<String>,
+        paid_at: laravel::now(),
+        created_by: user.id,
+        updated_by: user.id,
+      })
+      .await?;
+    }
+
+    model_update!(CustomerOrder::query().filter(CustomerOrder::id.eq(order.id)) {
+      completed_at: Some(laravel::now()),
+    })
+    .await?;
 
     Ok(invoice)
   })
@@ -268,8 +329,17 @@ fn amounts_for_line(line_total: &Decimal, vat_type: &str) -> laravel::Result<(De
       let sales = (line_total - &vat).round(2);
       Ok((sales, vat, zero.clone(), zero))
     }
+
     "exempt" => Ok((zero.clone(), zero.clone(), line_total.clone(), zero)),
     "zero_rated" => Ok((zero.clone(), zero.clone(), zero, line_total.clone())),
     _ => Err(laravel::Error::msg("Unsupported VAT type")),
   }
+}
+
+fn amount_in_minor_units(amount: &Decimal) -> laravel::Result<i64> {
+  (amount * &Decimal::from(100))
+    .round(0)
+    .to_string()
+    .parse::<i64>()
+    .map_err(|_| laravel::Error::msg("Invoice amount is outside the supported payment range"))
 }

@@ -1,4 +1,6 @@
-use app::models::{CustomerOrder, CustomerOrderItem, Invoice, InvoiceAdjustment, InvoiceItem, Product, Role, User};
+use app::models::{
+  CustomerOrder, CustomerOrderItem, CustomerOrderPayment, Invoice, InvoiceAdjustment, InvoiceItem, Product, Role, User,
+};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -185,6 +187,65 @@ async fn final_checkout_request_contains_customer_order_id(app: Application) -> 
 
   assert_eq!(Invoice::query().count().await?, 0);
 
+  Ok(())
+}
+
+#[laravel::test]
+async fn checkout_records_payment_using_server_calculated_invoice_amount(app: Application) -> laravel::Result<()> {
+  let (cashier, order, product) = sale_fixture().await?;
+  let _item = create!(CustomerOrderItem::factory() {
+    customer_order: &order,
+    payable_type: "product",
+    payable_id: product.id,
+    quantity: 1_i64,
+  })
+  .await?;
+
+  app
+    .post("/api/invoices")
+    .acting_as(&cashier)
+    .json(json!({
+      "customer_order_id": order.id,
+      "payment_method": "cash",
+      "cash_received": product.price.to_string(),
+    }))
+    .await
+    .assert_created();
+
+  let payment = CustomerOrderPayment::query()
+    .filter(CustomerOrderPayment::customer_order_id.eq(order.id))
+    .first_or_fail()
+    .await?;
+  assert_eq!(payment.method, "cash");
+  assert_eq!(
+    payment.amount,
+    (product.price.clone() * laravel::numeric::Decimal::from(100))
+      .round(0)
+      .to_string()
+      .parse::<i64>()
+      .unwrap()
+  );
+  assert!(CustomerOrder::find_or_fail(order.id).await?.completed_at.is_some());
+
+  Ok(())
+}
+
+#[laravel::test]
+async fn staff_invoice_history_is_limited_to_their_own_sales(app: Application) -> laravel::Result<()> {
+  let (cashier, own_order, _) = sale_fixture().await?;
+  let (other_cashier, other_order, _) = sale_fixture().await?;
+  let own_invoice = create_invoice(&app, &cashier, &own_order).await?;
+  let other_invoice = create_invoice(&app, &other_cashier, &other_order).await?;
+
+  app
+    .get("/api/invoices")
+    .acting_as(&cashier)
+    .await
+    .assert_ok()
+    .assert_json_path("total", 1)
+    .assert_json_path("data.0.id", own_invoice.id);
+
+  assert_ne!(own_invoice.id, other_invoice.id);
   Ok(())
 }
 

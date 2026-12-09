@@ -11,6 +11,7 @@ pub struct CustomerOrder {
   pub cashier_user_id: Option<i64>,
   #[default]
   pub is_held: bool,
+  pub completed_at: Option<Timestamp>,
   pub remarks: Option<String>,
   pub created_at: Timestamp,
   pub updated_at: Timestamp,
