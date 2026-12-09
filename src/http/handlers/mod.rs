@@ -1,7 +1,6 @@
-mod customers;
 pub mod authentication;
-mod payments;
+mod customers;
 mod products;
 
-pub mod web;
 pub mod api;
+pub mod web;

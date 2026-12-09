@@ -1,7 +1,7 @@
-use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::models::{CustomerOrderItem, User};
+use crate::models::User;
 
 #[model(table = "staffs")]
 pub struct Staff {
@@ -23,8 +23,6 @@ pub struct Staff {
   pub updater: BelongsTo<User>,
   #[belongs_to(foreign_key = "deleted_by")]
   pub deleter: BelongsTo<Option<User>>,
-  #[has_many(foreign_key = "service_provider")]
-  pub order_items: HasMany<CustomerOrderItem>,
 }
 
 #[factory(Staff)]
