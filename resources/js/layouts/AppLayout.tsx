@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import type { AuthenticatedUser } from '../types/auth';
@@ -18,8 +18,10 @@ interface NavigationItem {
 const navigation: NavigationItem[] = [
     { label: 'Back Office', href: '/bo', roles: [] },
     { label: 'Sales', href: '/pos', roles: ['super-admin', 'admin', 'manager', 'staff'] },
+    { label: 'Customers', href: '/bo?tab=customers', roles: ['super-admin', 'admin', 'manager', 'staff'] },
+    { label: 'Invoices', href: '/bo?tab=invoices', roles: ['super-admin', 'admin', 'manager', 'staff'] },
+    { label: 'Customer Orders', href: '/bo?tab=orders', roles: ['super-admin', 'admin', 'manager', 'staff'] },
     { label: 'Billables', href: '/bo/billables', roles: ['super-admin', 'admin'] },
-    { label: 'Customers', roles: ['super-admin', 'admin', 'manager'] },
     { label: 'Reports', roles: ['super-admin', 'admin', 'manager'] },
     { label: 'Staff Manage', href: '/bo/staffs', roles: ['admin', 'super-admin'] },
     { label: 'User Manage', href: '/bo/users', roles: ['admin', 'super-admin'] },
@@ -27,6 +29,8 @@ const navigation: NavigationItem[] = [
 
 export default function AppLayout({ children, currentPath, user }: Props) {
     const role = user?.role.toLowerCase() ?? 'guest';
+    const { url } = usePage();
+    const currentUrl = new URL(url, 'http://localhost');
     const visibleNavigation = navigation.filter(({ roles }) => roles.length === 0 || roles.includes(role));
 
     return (
@@ -49,7 +53,11 @@ export default function AppLayout({ children, currentPath, user }: Props) {
                 </div>
                 <nav className="flex flex-col gap-1 px-3" aria-label="Main navigation">
                     {visibleNavigation.map((item) => {
-                        const active = item.href === currentPath;
+                        const targetUrl = item.href ? new URL(item.href, 'http://localhost') : undefined;
+                        const active = targetUrl
+                            ? targetUrl.pathname === currentUrl.pathname &&
+                              targetUrl.searchParams.get('tab') === currentUrl.searchParams.get('tab')
+                            : item.href === currentPath;
 
                         return item.href ? (
                             <Link
@@ -111,7 +119,13 @@ export default function AppLayout({ children, currentPath, user }: Props) {
                     <div className="hidden text-sm text-[#73827b] lg:block">
                         Point of sale <span className="px-2 text-[#c5cec8]">/</span>{' '}
                         {currentPath === '/bo'
-                            ? 'Back Office'
+                            ? currentUrl.searchParams.get('tab') === 'customers'
+                                ? 'Customers'
+                                : currentUrl.searchParams.get('tab') === 'invoices'
+                                  ? 'Invoices'
+                                  : currentUrl.searchParams.get('tab') === 'orders'
+                                    ? 'Customer Orders'
+                                    : 'Back Office'
                             : currentPath === '/bo/staffs'
                               ? 'Staff Manage'
                               : currentPath === '/bo/users'

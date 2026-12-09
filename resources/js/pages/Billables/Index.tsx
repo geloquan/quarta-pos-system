@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 
 import { api, ApiError } from '../../api/client';
 import ResponsiveDialog from '../../components/ResponsiveDialog';
@@ -112,14 +112,19 @@ function Toggle({
 export default function BillablesPage({ auth }: AuthProps) {
     const user = auth?.user;
     const isSuperAdmin = user?.role === 'super-admin';
+    const canManageBillables = user?.role === 'admin' || isSuperAdmin;
     const [kind, setKind] = useState<BillableKind>('product');
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [page, setPage] = useState(1);
+    const [perPage, setPerPage] = useState(20);
     const [reloadKey, setReloadKey] = useState(0);
     const [billables, setBillables] = useState<Billable[]>([]);
-    const [lastPage, setLastPage] = useState(1);
     const [total, setTotal] = useState(0);
+    const [minimumPrice, setMinimumPrice] = useState('');
+    const [maximumPrice, setMaximumPrice] = useState('');
+    const [vatFilter, setVatFilter] = useState<VatType | 'all'>('all');
+    const [eligibilityFilter, setEligibilityFilter] = useState<'all' | 'eligible' | 'not_eligible'>('all');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string>();
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -147,30 +152,46 @@ export default function BillablesPage({ auth }: AuthProps) {
 
     useEffect(() => {
         const controller = new AbortController();
-        const params = new URLSearchParams({
-            type: kind,
-            page: String(page),
-            per_page: '20',
-        });
-        if (debouncedSearch) params.set('search', debouncedSearch);
-
         setLoading(true);
         setError(undefined);
-        api.get<PaginatedResponse<Billable>>(`/billables?${params.toString()}`, controller.signal)
-            .then((response) => {
-                setBillables(response.data);
-                setLastPage(response.last_page);
-                setTotal(response.total);
-            })
-            .catch((requestError: unknown) => {
+        async function loadMatchingBillables() {
+            try {
+                const records: Billable[] = [];
+                let currentPage = 1;
+                let lastPage = 1;
+                let recordCount = 0;
+                do {
+                    const params = new URLSearchParams({
+                        type: kind,
+                        page: String(currentPage),
+                        per_page: '100',
+                    });
+                    if (debouncedSearch) params.set('search', debouncedSearch);
+                    const response = await api.get<PaginatedResponse<Billable>>(
+                        `/billables?${params.toString()}`,
+                        controller.signal,
+                    );
+                    records.push(...response.data);
+                    lastPage = Math.max(response.last_page, 1);
+                    recordCount = response.total;
+                    currentPage += 1;
+                } while (currentPage <= lastPage && !controller.signal.aborted);
+
+                if (!controller.signal.aborted) {
+                    setBillables(records);
+                    setTotal(recordCount);
+                }
+            } catch (requestError) {
                 if (!controller.signal.aborted) setError(getErrorMessage(requestError));
-            })
-            .finally(() => {
+            } finally {
                 if (!controller.signal.aborted) setLoading(false);
-            });
+            }
+        }
+
+        void loadMatchingBillables();
 
         return () => controller.abort();
-    }, [kind, page, debouncedSearch, reloadKey]);
+    }, [kind, debouncedSearch, reloadKey]);
 
     useEffect(() => {
         if (!dialogOpen || kind !== 'service_package') return;
@@ -207,6 +228,10 @@ export default function BillablesPage({ auth }: AuthProps) {
     function changeKind(nextKind: BillableKind) {
         setKind(nextKind);
         setPage(1);
+        setVatFilter('all');
+        setEligibilityFilter('all');
+        setMinimumPrice('');
+        setMaximumPrice('');
     }
 
     function beginCreate() {
@@ -291,6 +316,31 @@ export default function BillablesPage({ auth }: AuthProps) {
     const packagePrice = Number(form.price) || 0;
     const discountAmount = servicesTotal - packagePrice;
     const discountPercent = servicesTotal > 0 ? (discountAmount / servicesTotal) * 100 : 0;
+    const matchingBillables = useMemo(() => {
+        const minimum = minimumPrice === '' ? undefined : Number(minimumPrice);
+        const maximum = maximumPrice === '' ? undefined : Number(maximumPrice);
+        return billables.filter((billable) => {
+            const price = Number(billable.price);
+            return (
+                (minimum === undefined || price >= minimum) &&
+                (maximum === undefined || price <= maximum) &&
+                (kind !== 'product' || vatFilter === 'all' || billable.vat_type === vatFilter) &&
+                (kind !== 'product' ||
+                    eligibilityFilter === 'all' ||
+                    billable.sc_pwd_eligible === (eligibilityFilter === 'eligible'))
+            );
+        });
+    }, [billables, minimumPrice, maximumPrice, kind, vatFilter, eligibilityFilter]);
+    const lastPage = Math.max(1, Math.ceil(matchingBillables.length / perPage));
+    const visibleBillables = matchingBillables.slice((page - 1) * perPage, page * perPage);
+
+    useEffect(() => {
+        setPage((current) => Math.min(current, lastPage));
+    }, [lastPage]);
+
+    useEffect(() => {
+        setPage(1);
+    }, [minimumPrice, maximumPrice, vatFilter, eligibilityFilter, perPage]);
 
     function adjustPrice(delta: number) {
         setForm((value) => {
@@ -320,13 +370,15 @@ export default function BillablesPage({ auth }: AuthProps) {
                         </h1>
                         <p className="mt-2 text-sm text-[#73827b]">Manage products, services, and service packages.</p>
                     </div>
-                    <button
-                        className="rounded-xl bg-[#123b32] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1c5144]"
-                        onClick={beginCreate}
-                        type="button"
-                    >
-                        Add {kind === 'service_package' ? 'service package' : kind}
-                    </button>
+                    {canManageBillables && (
+                        <button
+                            className="rounded-xl bg-[#123b32] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1c5144]"
+                            onClick={beginCreate}
+                            type="button"
+                        >
+                            Add {kind === 'service_package' ? 'service package' : kind}
+                        </button>
+                    )}
                 </div>
 
                 <nav
@@ -391,6 +443,66 @@ export default function BillablesPage({ auth }: AuthProps) {
                     </label>
                 </div>
 
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    <label className="text-xs font-medium text-[#718078]">
+                        Minimum price
+                        <input
+                            className="mt-1 block w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-sm text-[#263a30]"
+                            min="0"
+                            onChange={(event) => setMinimumPrice(event.target.value)}
+                            step="0.01"
+                            type="number"
+                            value={minimumPrice}
+                        />
+                    </label>
+                    <label className="text-xs font-medium text-[#718078]">
+                        Maximum price
+                        <input
+                            className="mt-1 block w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-sm text-[#263a30]"
+                            min="0"
+                            onChange={(event) => setMaximumPrice(event.target.value)}
+                            step="0.01"
+                            type="number"
+                            value={maximumPrice}
+                        />
+                    </label>
+                    {kind === 'product' && (
+                        <label className="text-xs font-medium text-[#718078]">
+                            VAT category
+                            <select
+                                className="mt-1 block w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-sm text-[#263a30]"
+                                onChange={(event) => setVatFilter(event.target.value as VatType | 'all')}
+                                value={vatFilter}
+                            >
+                                <option value="all">All VAT categories</option>
+                                <option value="vatable">Vatable</option>
+                                <option value="exempt">Exempt</option>
+                                <option value="zero_rated">Zero-rated</option>
+                            </select>
+                        </label>
+                    )}
+                    {kind === 'product' && (
+                        <label className="text-xs font-medium text-[#718078]">
+                            SC/PWD eligibility
+                            <select
+                                className="mt-1 block w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-sm text-[#263a30]"
+                                onChange={(event) =>
+                                    setEligibilityFilter(event.target.value as 'all' | 'eligible' | 'not_eligible')
+                                }
+                                value={eligibilityFilter}
+                            >
+                                <option value="all">All products</option>
+                                <option value="eligible">Eligible</option>
+                                <option value="not_eligible">Not eligible</option>
+                            </select>
+                        </label>
+                    )}
+                    <p className="self-end pb-2 text-xs text-[#849188]" aria-live="polite">
+                        {matchingBillables.length.toLocaleString()} matching of {total.toLocaleString()} name-matched{' '}
+                        {currentLabel.toLowerCase()}
+                    </p>
+                </div>
+
                 {error && (
                     <p
                         role="alert"
@@ -404,7 +516,11 @@ export default function BillablesPage({ auth }: AuthProps) {
                     <div className="flex items-center justify-between border-b border-[#edf1ed] px-5 py-4 sm:px-6">
                         <div>
                             <h2 className="font-semibold text-[#263a30]">{currentLabel}</h2>
-                            <p className="mt-1 text-xs text-[#8a968e]">{total} current records</p>
+                            <p className="mt-1 text-xs text-[#8a968e]">
+                                Showing {matchingBillables.length === 0 ? 0 : (page - 1) * perPage + 1}–
+                                {Math.min(page * perPage, matchingBillables.length)} of{' '}
+                                {matchingBillables.length.toLocaleString()} filtered records
+                            </p>
                         </div>
                         {loading && <span className="text-xs text-[#849188]">Loading...</span>}
                     </div>
@@ -418,23 +534,29 @@ export default function BillablesPage({ auth }: AuthProps) {
                                     {kind === 'product' && (
                                         <th className="px-5 py-3 font-semibold sm:px-6">Tax / eligibility</th>
                                     )}
-                                    <th className="px-5 py-3 text-right font-semibold sm:px-6">Actions</th>
+                                    {canManageBillables && (
+                                        <th className="px-5 py-3 text-right font-semibold sm:px-6">Actions</th>
+                                    )}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-[#edf1ed]">
-                                {!loading && billables.length === 0 ? (
+                                {!loading && visibleBillables.length === 0 ? (
                                     <tr>
                                         <td
                                             className="px-6 py-10 text-center text-sm text-[#849188]"
-                                            colSpan={kind === 'product' ? 5 : 4}
+                                            colSpan={(kind === 'product' ? 4 : 3) + (canManageBillables ? 1 : 0)}
                                         >
-                                            {debouncedSearch
+                                            {debouncedSearch ||
+                                            minimumPrice ||
+                                            maximumPrice ||
+                                            vatFilter !== 'all' ||
+                                            eligibilityFilter !== 'all'
                                                 ? 'No matching billables found.'
                                                 : `No ${currentLabel.toLowerCase()} yet.`}
                                         </td>
                                     </tr>
                                 ) : (
-                                    billables.map((billable) => (
+                                    visibleBillables.map((billable) => (
                                         <tr key={billable.id} className="text-[#52665a]">
                                             <td className="px-5 py-4 font-medium text-[#263a30] sm:px-6">
                                                 {billable.name}
@@ -451,28 +573,30 @@ export default function BillablesPage({ auth }: AuthProps) {
                                                     {billable.sc_pwd_eligible ? 'SC/PWD eligible' : 'Not eligible'}
                                                 </td>
                                             )}
-                                            <td className="px-5 py-4 sm:px-6">
-                                                <div className="flex justify-end gap-3">
-                                                    <button
-                                                        className="font-semibold text-[#315b4c] hover:text-[#123b32]"
-                                                        onClick={() => beginEdit(billable)}
-                                                        type="button"
-                                                    >
-                                                        Edit
-                                                    </button>
-                                                    <button
-                                                        className="font-semibold text-red-700 hover:text-red-900"
-                                                        onClick={() => {
-                                                            setDeleting(billable);
-                                                            setForceDelete(false);
-                                                            setDeleteError(undefined);
-                                                        }}
-                                                        type="button"
-                                                    >
-                                                        Delete
-                                                    </button>
-                                                </div>
-                                            </td>
+                                            {canManageBillables && (
+                                                <td className="px-5 py-4 sm:px-6">
+                                                    <div className="flex justify-end gap-3">
+                                                        <button
+                                                            className="font-semibold text-[#315b4c] hover:text-[#123b32]"
+                                                            onClick={() => beginEdit(billable)}
+                                                            type="button"
+                                                        >
+                                                            Edit
+                                                        </button>
+                                                        <button
+                                                            className="font-semibold text-red-700 hover:text-red-900"
+                                                            onClick={() => {
+                                                                setDeleting(billable);
+                                                                setForceDelete(false);
+                                                                setDeleteError(undefined);
+                                                            }}
+                                                            type="button"
+                                                        >
+                                                            Delete
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            )}
                                         </tr>
                                     ))
                                 )}
@@ -480,9 +604,28 @@ export default function BillablesPage({ auth }: AuthProps) {
                         </table>
                     </div>
                     <div className="flex items-center justify-between border-t border-[#edf1ed] px-5 py-4 sm:px-6">
-                        <p className="text-xs text-[#849188]">
-                            Page {page} of {lastPage}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-3">
+                            <label className="flex items-center gap-2 text-xs text-[#849188]">
+                                Rows
+                                <select
+                                    className="rounded-lg border border-[#dce4de] bg-white px-2 py-1.5 text-xs text-[#263a30]"
+                                    onChange={(event) => {
+                                        setPerPage(Number(event.target.value));
+                                        setPage(1);
+                                    }}
+                                    value={perPage}
+                                >
+                                    {[20, 50, 100].map((size) => (
+                                        <option key={size} value={size}>
+                                            {size}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            <p className="text-xs text-[#849188]">
+                                Page {page} of {lastPage}
+                            </p>
+                        </div>
                         <div className="flex gap-2">
                             <button
                                 className="rounded-lg border border-[#dce4de] px-3 py-2 text-xs font-semibold text-[#52665a] disabled:opacity-40"
@@ -630,7 +773,9 @@ export default function BillablesPage({ auth }: AuthProps) {
                                                     </span>
                                                     {service.name}
                                                 </span>
-                                                <span className="tabular-nums">{formatPeso(Number(service.price))}</span>
+                                                <span className="tabular-nums">
+                                                    {formatPeso(Number(service.price))}
+                                                </span>
                                             </button>
                                         );
                                     })}
@@ -681,7 +826,8 @@ export default function BillablesPage({ auth }: AuthProps) {
                                                 }`}
                                                 onClick={() => {
                                                     setDiscountMode(mode);
-                                                    if (discountInput !== '') applyDiscount(mode, Number(discountInput));
+                                                    if (discountInput !== '')
+                                                        applyDiscount(mode, Number(discountInput));
                                                 }}
                                                 role="radio"
                                                 type="button"
@@ -697,8 +843,9 @@ export default function BillablesPage({ auth }: AuthProps) {
                                                     form.price !== '' &&
                                                     servicesTotal > 0 &&
                                                     Math.abs(
-                                                        (discountMode === 'percent' ? discountPercent : discountAmount) -
-                                                            preset,
+                                                        (discountMode === 'percent'
+                                                            ? discountPercent
+                                                            : discountAmount) - preset,
                                                     ) < 0.005;
                                                 return (
                                                     <button
@@ -716,7 +863,9 @@ export default function BillablesPage({ auth }: AuthProps) {
                                                         }}
                                                         type="button"
                                                     >
-                                                        {discountMode === 'percent' ? `${preset}% off` : `₱${preset} off`}
+                                                        {discountMode === 'percent'
+                                                            ? `${preset}% off`
+                                                            : `₱${preset} off`}
                                                     </button>
                                                 );
                                             },
