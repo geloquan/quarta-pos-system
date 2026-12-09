@@ -4,7 +4,7 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 use laravel::session::StartSession;
 
-use crate::http::handlers::api::{billables, staffs, unimplemented, users};
+use crate::http::handlers::api::{billables, customer_orders, invoices, staffs, unimplemented, users};
 use crate::http::handlers::authentication;
 
 pub fn routes(route: &mut Router) {
@@ -35,9 +35,17 @@ pub fn routes(route: &mut Router) {
         route.post("/customers", unimplemented::collection);
         route.patch("/customers/{id}", unimplemented::item);
 
-        route.get("/orders", unimplemented::collection);
-        route.post("/orders", unimplemented::collection);
-        route.patch("/orders/{id}", unimplemented::item);
+        route.get("/orders", customer_orders::index);
+        route.post("/orders", customer_orders::store);
+        route.get("/orders/{id}", customer_orders::show);
+        route.post("/orders/{id}/hold", customer_orders::hold);
+        route.post("/orders/{id}/unhold", customer_orders::unhold);
+        route.delete("/orders/{id}/items", customer_orders::clear_items);
+
+        route.post("/invoices", invoices::store);
+        route
+          .post("/invoices/{id}/void", invoices::void)
+          .middleware(Throttle::per_minute(5).bucket("invoice-void"));
       });
     });
 

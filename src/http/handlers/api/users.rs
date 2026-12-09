@@ -130,7 +130,7 @@ pub async fn update(
       return Err(laravel::Error::msg("Invalid role"));
     }
 
-    let updated_user = model_update!(User::query().filter(
+    let _updated_user = model_update!(User::query().filter(
       User::id.eq(user.id)
     ) {
       name: input.name,

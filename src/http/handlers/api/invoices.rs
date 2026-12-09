@@ -1,0 +1,275 @@
+use laravel::auth::Auth;
+use laravel::db::transaction;
+use laravel::hash::Password;
+use laravel::http::Created;
+use laravel::model::{create, update as model_update};
+use laravel::numeric::Decimal;
+use laravel::prelude::*;
+
+use crate::models::{
+  CustomerOrder, CustomerOrderItem, Invoice, InvoiceAdjustment, InvoiceAdjustmentType, InvoiceItem,
+  InvoiceSerialCounter, InvoiceStatus, Product, Role, Service, ServicePackage, User,
+};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Checkout {
+  #[validate(required, exists(CustomerOrder::id))]
+  pub customer_order_id: i64,
+}
+
+pub async fn store(
+  Authenticated(user): Authenticated<User>,
+  Valid(input): Valid<Checkout>,
+) -> laravel::Result<Created<Invoice>> {
+  let invoice = transaction(async move |_| {
+    let order = CustomerOrder::query()
+      .filter(CustomerOrder::id.eq(input.customer_order_id) & CustomerOrder::cashier_user_id.eq(Some(user.id)))
+      .lock_for_update()
+      .first()
+      .await?
+      .ok_or_else(|| laravel::Error::msg("Customer order not found"))?;
+
+    if order.is_held {
+      laravel::abort!(409);
+    }
+
+    if Invoice::query()
+      .filter(Invoice::customer_order_id.eq(Some(order.id)))
+      .first()
+      .await?
+      .is_some()
+    {
+      laravel::abort!(409);
+    }
+
+    let order_items = CustomerOrderItem::query()
+      .filter(CustomerOrderItem::customer_order_id.eq(order.id))
+      .order_by(CustomerOrderItem::id.asc())
+      .get()
+      .await?;
+    if order_items.is_empty() {
+      laravel::abort!(422);
+    }
+
+    let serial_number = next_invoice_serial().await?;
+    let zero = Decimal::from(0);
+    let mut gross_amount = zero.clone();
+    let mut vatable_sales = zero.clone();
+    let mut vat_amount = zero.clone();
+    let mut vat_exempt_sales = zero.clone();
+    let mut zero_rated_sales = zero.clone();
+
+    let mut item_snapshots = Vec::with_capacity(order_items.len());
+    for order_item in order_items {
+      let (unit_price, vat_type) = current_billable_price(&order_item).await?;
+      let quantity = Decimal::from(order_item.quantity);
+      let line_total = (&unit_price * &quantity).round(2);
+      let (vatable_amount, item_vat, exempt_amount, zero_rated_amount) = amounts_for_line(&line_total, &vat_type)?;
+
+      gross_amount = &gross_amount + &line_total;
+      vatable_sales = &vatable_sales + &vatable_amount;
+      vat_amount = &vat_amount + &item_vat;
+      vat_exempt_sales = &vat_exempt_sales + &exempt_amount;
+      zero_rated_sales = &zero_rated_sales + &zero_rated_amount;
+
+      item_snapshots.push((
+        order_item.payable_type,
+        order_item.payable_id,
+        unit_price,
+        vatable_amount,
+        item_vat,
+        exempt_amount,
+        zero_rated_amount,
+        line_total,
+      ));
+    }
+
+    let invoice = create!(Invoice {
+      serial_number,
+      z_reading_id: None::<i64>,
+      customer_order_id: Some(order.id),
+      cashier_user_id: user.id,
+      status: InvoiceStatus::Completed,
+      gross_amount: gross_amount.clone(),
+      vatable_sales: vatable_sales.clone(),
+      vat_amount: vat_amount.clone(),
+      vat_exempt_sales: vat_exempt_sales.clone(),
+      zero_rated_sales: zero_rated_sales.clone(),
+      total_discount_amount: zero.clone(),
+      net_amount_payable: gross_amount,
+      customer_discount_metadata: None::<serde_json::Value>,
+    })
+    .await?;
+
+    for (
+      billable_type,
+      billable_id,
+      unit_price,
+      vatable_amount,
+      item_vat,
+      exempt_amount,
+      zero_rated_amount,
+      line_total,
+    ) in item_snapshots
+    {
+      create!(InvoiceItem {
+        invoice_id: invoice.id,
+        billable_type,
+        billable_id,
+        unit_price,
+        discount_amount: zero.clone(),
+        vatable_amount,
+        vat_amount: item_vat,
+        vat_exempt_amount: exempt_amount,
+        zero_rated_amount,
+        line_total,
+      })
+      .await?;
+    }
+
+    Ok(invoice)
+  })
+  .await?;
+
+  Ok(Created(invoice))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct VoidInvoice {
+  #[validate(required)]
+  pub manager_employee_id: String,
+  #[validate(required, max_length(255))]
+  pub manager_pin: Password,
+  #[validate(required, max_length(2000))]
+  pub reason: String,
+}
+
+pub async fn void(
+  Authenticated(cashier): Authenticated<User>,
+  auth: Auth<User>,
+  Params(id): Params<i64>,
+  Valid(input): Valid<VoidInvoice>,
+) -> laravel::Result<Created<InvoiceAdjustment>> {
+  let Some(manager) = auth.validate(&input.manager_employee_id, &input.manager_pin).await? else {
+    laravel::abort!(403);
+  };
+  if manager.role != Role::Manager {
+    laravel::abort!(403);
+  }
+
+  let adjustment = transaction(async move |_| {
+    let original = Invoice::query()
+      .filter(Invoice::id.eq(id))
+      .lock_for_update()
+      .first()
+      .await?
+      .ok_or_else(|| laravel::Error::msg("Invoice not found"))?;
+    if original.status != InvoiceStatus::Completed || original.z_reading_id.is_some() {
+      laravel::abort!(409);
+    }
+    if !original.created_at.is_today() {
+      laravel::abort!(409);
+    }
+
+    let adjustment_serial_number = next_invoice_serial().await?;
+    let zero = Decimal::from(0);
+    let adjustment_invoice = create!(Invoice {
+      serial_number: adjustment_serial_number.clone(),
+      z_reading_id: None::<i64>,
+      customer_order_id: None::<i64>,
+      cashier_user_id: cashier.id,
+      status: InvoiceStatus::Voided,
+      gross_amount: zero.clone(),
+      vatable_sales: zero.clone(),
+      vat_amount: zero.clone(),
+      vat_exempt_sales: zero.clone(),
+      zero_rated_sales: zero.clone(),
+      total_discount_amount: zero.clone(),
+      net_amount_payable: zero,
+      customer_discount_metadata: None::<serde_json::Value>,
+    })
+    .await?;
+
+    model_update!(Invoice::query().filter(Invoice::id.eq(original.id)) {
+      status: InvoiceStatus::Voided,
+    })
+    .await?;
+
+    create!(InvoiceAdjustment {
+      adjustment_serial_number: adjustment_invoice.serial_number,
+      original_invoice_id: original.serial_number,
+      adjustment_type: InvoiceAdjustmentType::Void,
+      reason: Some(input.reason),
+      approved_by_user_id: manager.id,
+      voided_vatable_sales: original.vatable_sales,
+      voided_vat_amount: original.vat_amount,
+      voided_vat_exempt_sales: original.vat_exempt_sales,
+      voided_total: original.net_amount_payable,
+    })
+    .await
+  })
+  .await?;
+
+  Ok(Created(adjustment))
+}
+
+async fn next_invoice_serial() -> laravel::Result<String> {
+  let counter = InvoiceSerialCounter::query()
+    .filter(InvoiceSerialCounter::id.eq(1))
+    .lock_for_update()
+    .first_or_fail()
+    .await?;
+  let next = counter.last_number + 1;
+  model_update!(InvoiceSerialCounter::query().filter(InvoiceSerialCounter::id.eq(counter.id)) {
+    last_number: next,
+  })
+  .await?;
+
+  Ok(format!("{next:06}"))
+}
+
+async fn current_billable_price(item: &CustomerOrderItem) -> laravel::Result<(Decimal, String)> {
+  match item.payable_type.as_str() {
+    "product" => {
+      let product = Product::query()
+        .filter(Product::id.eq(item.payable_id) & Product::is_current.eq(true) & Product::deleted_at.is_null())
+        .first()
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Product is no longer available"))?;
+      Ok((product.price, product.vat_type))
+    }
+    "service" => {
+      let service = Service::query()
+        .filter(Service::id.eq(item.payable_id) & Service::is_current.eq(true))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Service is no longer available"))?;
+      Ok((service.price, "vatable".to_owned()))
+    }
+    "service_package" | "service_package_item" => {
+      let package = ServicePackage::query()
+        .filter(ServicePackage::id.eq(item.payable_id) & ServicePackage::is_current.eq(true))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Service package is no longer available"))?;
+      Ok((package.price, "vatable".to_owned()))
+    }
+    _ => Err(laravel::Error::msg("Unsupported billable type")),
+  }
+}
+
+fn amounts_for_line(line_total: &Decimal, vat_type: &str) -> laravel::Result<(Decimal, Decimal, Decimal, Decimal)> {
+  let zero = Decimal::from(0);
+  match vat_type {
+    "vatable" => {
+      let vat = (line_total * &Decimal::from(12) / &Decimal::from(112)).round(2);
+      let sales = (line_total - &vat).round(2);
+      Ok((sales, vat, zero.clone(), zero))
+    }
+    "exempt" => Ok((zero.clone(), zero.clone(), line_total.clone(), zero)),
+    "zero_rated" => Ok((zero.clone(), zero.clone(), zero, line_total.clone())),
+    _ => Err(laravel::Error::msg("Unsupported VAT type")),
+  }
+}
