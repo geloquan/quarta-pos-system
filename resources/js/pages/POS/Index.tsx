@@ -1671,9 +1671,9 @@ export default function PointOfSale() {
     setSelectedItemIndex(0);
   }
 
-  function clearSale() {
+  function clearOrderItems() {
     setCart([]);
-    showToast("info", "Sale cleared", "All items were removed from the current sale.");
+    showToast("info", "Order items cleared", "All items were removed from the current order.");
   }
 
   function holdSale() {
@@ -1823,13 +1823,13 @@ export default function PointOfSale() {
     },
     {
       id: "clear",
-      label: "Clear sale",
+      label: "Clear order items",
       hotkey: "F7",
       cell: { row: 2, col: 2 },
       tone: "danger",
       disabled: !hasItems,
       disabledReason: "Add items first",
-      onTrigger: clearSale,
+      onTrigger: clearOrderItems,
     },
     {
       id: "checkout",
