@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import {type ReactNode, type RefObject, useEffect, useRef} from "react";
 
 /* -------------------------------------------------------------------------- */
 /* Key normalisation                                                          */
@@ -93,6 +93,7 @@ function isTyping(target: EventTarget | null) {
 
 /* -------------------------------------------------------------------------- */
 /* useHotkeys                                                                 */
+
 /* -------------------------------------------------------------------------- */
 
 export interface Hotkey {
@@ -205,7 +206,7 @@ export function KeyLabel({
   return (
     <span className={`inline-flex items-center justify-center gap-2 ${className}`}>
       <span>{children}</span>
-      {hotkey && <KeyTag tone={tone} value={hotkey} />}
+      {hotkey && <KeyTag tone={tone} value={hotkey}/>}
     </span>
   );
 }

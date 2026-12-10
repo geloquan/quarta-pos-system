@@ -278,51 +278,51 @@ export default function UsersIndex({auth}: AuthProps) {
           title={deletingUser ? `Delete ${deletingUser.name}?` : ''}
         >
           {deletingUser && (
-          <div className="py-5">
-            <p className="text-sm text-[#73827b]">
-              The user account will be soft-deleted and prevented from signing in.
-            </p>
-            <label className="mt-4 flex items-start gap-3 rounded-xl bg-[#f8faf8] p-4 text-sm">
-              <input
-                checked={deleteAssociatedStaff}
-                className="mt-0.5 size-4 accent-[#123b32]"
-                onChange={(event) => setDeleteAssociatedStaff(event.target.checked)}
-                type="checkbox"
-              />
-              <span>
+            <div className="py-5">
+              <p className="text-sm text-[#73827b]">
+                The user account will be soft-deleted and prevented from signing in.
+              </p>
+              <label className="mt-4 flex items-start gap-3 rounded-xl bg-[#f8faf8] p-4 text-sm">
+                <input
+                  checked={deleteAssociatedStaff}
+                  className="mt-0.5 size-4 accent-[#123b32]"
+                  onChange={(event) => setDeleteAssociatedStaff(event.target.checked)}
+                  type="checkbox"
+                />
+                <span>
                 <span className="block font-medium text-[#31443b]">Also delete linked staff profiles</span>
                 <span className="mt-1 block text-xs text-[#73827b]">
                   Any active staff profiles linked to this user will also be soft-deleted.
                 </span>
               </span>
-            </label>
-            {error && (
-              <p
-                className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-                role="alert"
-              >
-                {error}
-              </p>
-            )}
-            <div className="mt-5 flex justify-end gap-3">
-              <button
-                className="rounded-xl border border-[#dce4de] px-4 py-3 text-sm font-semibold text-[#52665a]"
-                disabled={submitting}
-                onClick={() => setDeletingUser(undefined)}
-                type="button"
-              >
-                Cancel
-              </button>
-              <button
-                className="rounded-xl bg-red-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
-                disabled={submitting}
-                onClick={removeUser}
-                type="button"
-              >
-                {submitting ? 'Deleting…' : 'Delete user'}
-              </button>
+              </label>
+              {error && (
+                <p
+                  className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+                  role="alert"
+                >
+                  {error}
+                </p>
+              )}
+              <div className="mt-5 flex justify-end gap-3">
+                <button
+                  className="rounded-xl border border-[#dce4de] px-4 py-3 text-sm font-semibold text-[#52665a]"
+                  disabled={submitting}
+                  onClick={() => setDeletingUser(undefined)}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="rounded-xl bg-red-700 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
+                  disabled={submitting}
+                  onClick={removeUser}
+                  type="button"
+                >
+                  {submitting ? 'Deleting…' : 'Delete user'}
+                </button>
+              </div>
             </div>
-          </div>
           )}
         </ResponsiveDialog>
 

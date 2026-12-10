@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import {type ReactNode, useEffect, useId, useRef} from "react";
 
 interface ResponsiveDialogProps {
   open: boolean;
@@ -11,7 +11,7 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Centered modal at md+, bottom sheet below md. */
-export default function ResponsiveDialog({ open, onClose, title, children }: ResponsiveDialogProps) {
+export default function ResponsiveDialog({open, onClose, title, children}: ResponsiveDialogProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -59,7 +59,7 @@ export default function ResponsiveDialog({ open, onClose, title, children }: Res
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-6">
-      <div className="absolute inset-0 bg-[#172a24]/40" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0 bg-[#172a24]/40" onClick={onClose} aria-hidden="true"/>
       <div
         ref={panelRef}
         role="dialog"
