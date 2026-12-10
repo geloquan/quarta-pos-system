@@ -101,6 +101,19 @@ interface SaleRecord {
   total: number;
 }
 
+interface PrintSettings {
+  printer_width: number;
+  business_tin: string | null;
+  business_name: string | null;
+  business_address: string | null;
+  business_phone: string | null;
+  pos_supplier_name: string | null;
+  pos_supplier_email: string | null;
+  pos_supplier_address: string | null;
+  pos_supplier_phone: string | null;
+  pos_license_number: string | null;
+}
+
 interface ToastState {
   id: number;
   tone: ToastTone;
@@ -344,10 +357,22 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => map[character]);
 }
 
-function buildDailyReport(sales: SaleRecord[], day: Date) {
+function buildDailyReport(sales: SaleRecord[], day: Date, settings: PrintSettings) {
   const dateText = new Intl.DateTimeFormat('en-PH', {dateStyle: 'full'}).format(day);
   const timeFormat = new Intl.DateTimeFormat('en-PH', {timeStyle: 'short'});
   const grandTotal = sales.reduce((sum, sale) => sum + sale.total, 0);
+  const businessDetails = [
+    settings.business_address,
+    settings.business_phone,
+    settings.business_tin ? `TIN: ${settings.business_tin}` : null,
+  ].filter((detail): detail is string => Boolean(detail));
+  const supplierDetails = [
+    settings.pos_supplier_name,
+    settings.pos_supplier_address,
+    settings.pos_supplier_phone,
+    settings.pos_supplier_email,
+    settings.pos_license_number ? `License No.: ${settings.pos_license_number}` : null,
+  ].filter((detail): detail is string => Boolean(detail));
 
   const rows = sales
     .map((sale) => {
@@ -361,9 +386,13 @@ function buildDailyReport(sales: SaleRecord[], day: Date) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Sales for ${escapeHtml(dateText)}</title>
 <style>
-  @page { size: 58mm auto; margin: 2mm; }
+  @page { size: ${settings.printer_width}mm auto; margin: 2mm; }
   * { box-sizing: border-box; }
-  body { width: 54mm; margin: 0 auto; color: #000; font: 3.2mm/1.35 Arial, Helvetica, sans-serif; }
+  body { width: ${Math.max(settings.printer_width - 4, 1)}mm; margin: 0 auto; color: #000; font: 3.2mm/1.35 Arial, Helvetica, sans-serif; }
+  .business, .supplier { text-align: center; }
+  .business { margin-bottom: 3mm; }
+  .business-name { font-size: 4.2mm; font-weight: bold; }
+  .business-details, .supplier-details { margin: 1mm 0; }
   h1 { font-size: 4.2mm; line-height: 1.2; margin: 0; }
   p { margin: 1mm 0 2mm; color: #000; }
   .printed { margin-bottom: 3mm; }
@@ -378,14 +407,22 @@ function buildDailyReport(sales: SaleRecord[], day: Date) {
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .note { color: #000; font-size: 2.8mm; font-style: italic; }
   .total { display: flex; justify-content: space-between; border-top: 0.5mm solid #000; margin-top: 2mm; padding-top: 2mm; font-size: 3.8mm; font-weight: bold; }
+  .supplier { border-top: 0.3mm dashed #000; margin-top: 4mm; padding-top: 2mm; }
   h2 { font-size: 3.5mm; margin: 4mm 0 1mm; }
 </style></head><body>
-  <h1>Quarta point of sale · Today’s sales</h1>
+  <header class="business">
+    ${settings.business_name ? `<div class="business-name">${escapeHtml(settings.business_name)}</div>` : ''}
+    ${businessDetails.map((detail) => `<p class="business-details">${escapeHtml(detail)}</p>`).join('')}
+  </header>
+  <h1>Today’s sales</h1>
   <p class="printed">${escapeHtml(dateText)}<br>Printed ${timeFormat.format(new Date())}</p>
   <section>${rows}</section>
   <div class="total"><span>${sales.length} ${sales.length === 1 ? 'sale' : 'sales'}</span><span class="num">${formatPrice(
     grandTotal,
   )}</span></div>
+  <footer class="supplier">
+    ${supplierDetails.map((detail) => `<p class="supplier-details">${escapeHtml(detail)}</p>`).join('')}
+  </footer>
 </body></html>`;
 }
 
@@ -1624,7 +1661,7 @@ function ChordTag({digit}: { digit: string }) {
   );
 }
 
-export default function PointOfSale() {
+export default function PointOfSale(settings: PrintSettings) {
   useKioskGuard();
 
   const [items, setItems] = useState<CatalogItem[]>([]);
@@ -2077,7 +2114,7 @@ export default function PointOfSale() {
       showToast('info', 'Nothing to print', 'No sales have been completed today.');
       return;
     }
-    printHtml(buildDailyReport(todaysSales, new Date()));
+    printHtml(buildDailyReport(todaysSales, new Date(), settings));
     const sum = todaysSales.reduce((acc, sale) => acc + sale.total, 0);
     showToast(
       'success',
