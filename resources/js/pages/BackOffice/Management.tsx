@@ -226,13 +226,14 @@ function RecordPanel({
   );
 }
 
-export function CustomersTable() {
+export function CustomersTable({canRename}: {canRename: boolean}) {
   const [reloadKey, setReloadKey] = useState(0);
   const {records, total, loading, error} = useRecords<CustomerRecord>('customers', reloadKey);
   const [search, setSearch] = useState('');
-  const [newNickname, setNewNickname] = useState('');
+  const [editingCustomerId, setEditingCustomerId] = useState<number>();
+  const [nicknameDraft, setNicknameDraft] = useState('');
   const [saving, setSaving] = useState(false);
-  const [createError, setCreateError] = useState<string>();
+  const [renameError, setRenameError] = useState<string>();
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(25);
   const filtered = useMemo(() => {
@@ -246,22 +247,22 @@ export function CustomersTable() {
 
   useEffect(() => setPage(1), [search, perPage]);
 
-  async function createCustomer(event: FormEvent<HTMLFormElement>) {
+  async function renameCustomer(event: FormEvent<HTMLFormElement>, customer: CustomerRecord) {
     event.preventDefault();
-    const nickname = newNickname.trim();
+    const nickname = nicknameDraft.trim();
     if (!nickname) {
-      setCreateError('Enter a customer name.');
+      setRenameError('Enter a customer name.');
       return;
     }
 
     setSaving(true);
-    setCreateError(undefined);
+    setRenameError(undefined);
     try {
-      await api.post<CustomerRecord>('/customers', {nickname});
-      setNewNickname('');
+      await api.patch<CustomerRecord>(`/customers/${customer.id}`, {nickname});
+      setEditingCustomerId(undefined);
       setReloadKey((value) => value + 1);
     } catch (requestError) {
-      setCreateError(requestError instanceof ApiError ? requestError.message : 'Unable to save this customer.');
+      setRenameError(requestError instanceof ApiError ? requestError.message : 'Unable to rename this customer.');
     } finally {
       setSaving(false);
     }
@@ -269,39 +270,12 @@ export function CustomersTable() {
 
   return (
     <RecordPanel
-      description="Customer records available to authenticated roles."
+      description="Admins and super-admins can rename customer records here. Create new customers from the POS."
       error={error}
       loading={loading}
       title="Customers"
       total={total}
     >
-      <form
-        className="flex flex-col gap-3 border-b border-[#edf1ed] bg-[#fbfcfb] px-4 py-4 sm:flex-row sm:items-end sm:px-5"
-        onSubmit={createCustomer}
-      >
-        <label className="w-full sm:max-w-sm">
-          <span className="mb-1 block text-xs font-medium text-[#718078]">Add a customer</span>
-          <input
-            className="w-full rounded-xl border border-[#dce4de] bg-white px-4 py-2.5 text-sm text-[#263a30] outline-none focus:border-[#6c8b73] focus:ring-2 focus:ring-[#6c8b73]/20"
-            maxLength={255}
-            onChange={(event) => setNewNickname(event.target.value)}
-            placeholder="Customer name"
-            value={newNickname}
-          />
-        </label>
-        <button
-          className="rounded-xl bg-[#123b32] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-          disabled={saving}
-          type="submit"
-        >
-          {saving ? 'Saving…' : 'Add customer'}
-        </button>
-        {createError && (
-          <p className="text-sm text-red-700" role="alert">
-            {createError}
-          </p>
-        )}
-      </form>
       <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <label className="w-full sm:max-w-sm">
           <span className="sr-only">Search customers by name or ID</span>
@@ -317,6 +291,11 @@ export function CustomersTable() {
           {filtered.length.toLocaleString()} matching · {total.toLocaleString()} total records
         </p>
       </div>
+      {renameError && (
+        <p className="mx-4 mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+          {renameError}
+        </p>
+      )}
       <div className="overflow-x-auto">
         <table className={TABLE_CLASS}>
           <thead className="bg-[#f8faf8]">
@@ -325,20 +304,74 @@ export function CustomersTable() {
             <th className={HEADER_CLASS}>Customer</th>
             <th className={HEADER_CLASS}>Created</th>
             <th className={HEADER_CLASS}>Last updated</th>
+            {canRename && <th className={HEADER_CLASS}>Actions</th>}
           </tr>
           </thead>
           <tbody className="divide-y divide-[#edf1ed]">
           {rows.map((customer) => (
             <tr key={customer.id}>
               <td className={CELL_CLASS}>#{customer.id}</td>
-              <td className={`${CELL_CLASS} font-medium text-[#263a30]`}>{customer.nickname}</td>
+              <td className={`${CELL_CLASS} font-medium text-[#263a30]`}>
+                {editingCustomerId === customer.id ? (
+                  <form
+                    className="flex flex-wrap items-center gap-2"
+                    onSubmit={(event) => renameCustomer(event, customer)}
+                  >
+                    <input
+                      aria-label={`Rename customer ${customer.id}`}
+                      className="min-w-40 rounded-lg border border-[#dce4de] px-3 py-2 text-sm font-normal text-[#263a30] outline-none focus:border-[#6c8b73] focus:ring-2 focus:ring-[#6c8b73]/20"
+                      maxLength={255}
+                      onChange={(event) => setNicknameDraft(event.target.value)}
+                      value={nicknameDraft}
+                    />
+                    <button
+                      className="rounded-lg bg-[#123b32] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                      disabled={saving}
+                      type="submit"
+                    >
+                      {saving ? 'Saving…' : 'Save'}
+                    </button>
+                    <button
+                      className="rounded-lg border border-[#dce4de] px-3 py-2 text-xs font-semibold text-[#52665a] disabled:opacity-50"
+                      disabled={saving}
+                      onClick={() => {
+                        setEditingCustomerId(undefined);
+                        setRenameError(undefined);
+                      }}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                ) : (
+                  customer.nickname
+                )}
+              </td>
               <td className={CELL_CLASS}>{formatDate(customer.created_at)}</td>
               <td className={CELL_CLASS}>{formatDate(customer.updated_at)}</td>
+              {canRename && (
+                <td className={CELL_CLASS}>
+                  {editingCustomerId !== customer.id && (
+                    <button
+                      className="rounded-lg border border-[#dce4de] px-3 py-2 text-xs font-semibold text-[#315b4c] hover:bg-[#f8faf8]"
+                      disabled={saving}
+                      onClick={() => {
+                        setEditingCustomerId(customer.id);
+                        setNicknameDraft(customer.nickname);
+                        setRenameError(undefined);
+                      }}
+                      type="button"
+                    >
+                      Rename
+                    </button>
+                  )}
+                </td>
+              )}
             </tr>
           ))}
           {!loading && rows.length === 0 && (
             <tr>
-              <td className="px-5 py-10 text-center text-sm text-[#849188]" colSpan={4}>
+              <td className="px-5 py-10 text-center text-sm text-[#849188]" colSpan={canRename ? 5 : 4}>
                 {search ? 'No customers match this filter.' : 'No customers found.'}
               </td>
             </tr>
@@ -853,8 +886,8 @@ export function OrdersTable() {
   );
 }
 
-export default function Management({tab}: { tab: ManagementTab }) {
-  if (tab === 'customers') return <CustomersTable/>;
+export default function Management({tab, role}: { tab: ManagementTab; role?: string }) {
+  if (tab === 'customers') return <CustomersTable canRename={role === 'admin' || role === 'super-admin'}/>;
   if (tab === 'invoices') return <InvoicesTable/>;
   return <OrdersTable/>;
 }

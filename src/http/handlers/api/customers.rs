@@ -1,9 +1,9 @@
 use laravel::http::Created;
-use laravel::model::create;
+use laravel::model::{create, update as model_update};
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
 
-use crate::models::{Customer, User};
+use crate::models::{Customer, Role, User};
 
 #[laravel::query]
 pub struct CustomerFilters {
@@ -38,6 +38,10 @@ pub async fn store(
   Authenticated(user): Authenticated<User>,
   Valid(input): Valid<NewCustomer>,
 ) -> laravel::Result<Created<Customer>> {
+  if matches!(user.role, Role::Admin | Role::SuperAdmin) {
+    laravel::abort!(403);
+  }
+
   let customer = create!(Customer {
     nickname: input.nickname,
     created_by: user.id,
@@ -46,4 +50,29 @@ pub async fn store(
   .await?;
 
   Ok(Created(customer))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateCustomer {
+  #[validate(required, max_length(255))]
+  pub nickname: String,
+}
+
+pub async fn update(
+  Authenticated(user): Authenticated<User>,
+  Params(id): Params<i64>,
+  Valid(input): Valid<UpdateCustomer>,
+) -> laravel::Result<Json<Customer>> {
+  if !matches!(user.role, Role::Admin | Role::SuperAdmin) {
+    laravel::abort!(403);
+  }
+
+  model_update!(Customer::query().filter(Customer::id.eq(id)) {
+    nickname: input.nickname,
+    updated_by: user.id,
+  })
+  .await?;
+
+  Ok(Json(Customer::find_or_fail(id).await?))
 }

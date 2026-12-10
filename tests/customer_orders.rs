@@ -167,3 +167,55 @@ async fn staff_can_create_a_customer_and_attach_it_to_their_order(app: Applicati
   );
   Ok(())
 }
+
+#[laravel::test]
+async fn admins_cannot_create_customers_but_can_rename_existing_ones(app: Application) -> laravel::Result<()> {
+  for (role, name) in [
+    (Role::Admin, "Renamed by admin"),
+    (Role::SuperAdmin, "Renamed by super-admin"),
+  ] {
+    let user = create!(User::factory() { role }).await?;
+    let customer = create!(Customer::factory() {}).await?;
+
+    app
+      .post("/api/customers")
+      .acting_as(&user)
+      .json(json!({"nickname": "Customer created by admin"}))
+      .await
+      .assert_forbidden();
+
+    app
+      .patch(format!("/api/customers/{}", customer.id))
+      .acting_as(&user)
+      .json(json!({"nickname": name}))
+      .await
+      .assert_ok()
+      .assert_json_path("nickname", name);
+
+    let renamed_customer = Customer::find_or_fail(customer.id).await?;
+    assert_eq!(renamed_customer.nickname, name);
+    assert_eq!(renamed_customer.updated_by, user.id);
+    assert_eq!(
+      Customer::query()
+        .filter(Customer::nickname.eq("Customer created by admin"))
+        .count()
+        .await?,
+      0
+    );
+  }
+
+  let staff = create!(User::factory() { role: Role::Staff }).await?;
+  let customer = create!(Customer::factory() {}).await?;
+  app
+    .patch(format!("/api/customers/{}", customer.id))
+    .acting_as(&staff)
+    .json(json!({"nickname": "Unauthorized rename"}))
+    .await
+    .assert_forbidden();
+  assert_ne!(
+    Customer::find_or_fail(customer.id).await?.nickname,
+    "Unauthorized rename"
+  );
+
+  Ok(())
+}

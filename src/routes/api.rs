@@ -33,6 +33,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/customers", customers::index);
         route.post("/customers", customers::store);
+        route.patch("/customers/{id}", customers::update);
 
         route.get("/orders", customer_orders::index);
         route.post("/orders", customer_orders::store);

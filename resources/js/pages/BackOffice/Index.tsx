@@ -90,7 +90,7 @@ export default function BackOffice({auth}: AuthProps) {
         </nav>
 
         {activeTab !== 'overview' ? (
-          <Management tab={activeTab}/>
+          <Management tab={activeTab} role={user?.role}/>
         ) : (
           <>
             <section
