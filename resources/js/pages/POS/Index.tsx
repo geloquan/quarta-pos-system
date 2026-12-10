@@ -2246,7 +2246,11 @@ export default function PointOfSale(settings: PrintSettings) {
     try {
       let selected = next;
       if (selected && !selected.id) {
-        const created = await api.post<ApiCustomer>('/customers', {nickname: selected.name});
+        const created = await api.post<ApiCustomer>(
+          '/customers',
+          {nickname: selected.name},
+          {headers: {'X-Client': 'pos'}},
+        );
         const persistedCustomer = {id: created.id, name: created.nickname};
         selected = persistedCustomer;
         setCustomers((current) => [persistedCustomer, ...current]);

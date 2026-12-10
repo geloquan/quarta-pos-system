@@ -2,6 +2,7 @@ use laravel::http::Created;
 use laravel::model::{create, update as model_update};
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
+use laravel::validation::ValidRequest;
 
 use crate::models::{Customer, Role, User};
 
@@ -36,12 +37,13 @@ pub struct NewCustomer {
 
 pub async fn store(
   Authenticated(user): Authenticated<User>,
-  Valid(input): Valid<NewCustomer>,
+  input: ValidRequest<NewCustomer>,
 ) -> laravel::Result<Created<Customer>> {
-  if matches!(user.role, Role::Admin | Role::SuperAdmin) {
+  if input.request().header("x-client") != Some("pos") {
     laravel::abort!(403);
   }
 
+  let (input, _) = input.into_parts();
   let customer = create!(Customer {
     nickname: input.nickname,
     created_by: user.id,

@@ -89,8 +89,8 @@ export const api = {
     return apiRequest<T>(path, {method: 'GET', signal});
   },
 
-  post<T>(path: string, body: unknown) {
-    return apiRequest<T>(path, {method: 'POST', body: JSON.stringify(body)});
+  post<T>(path: string, body: unknown, options: Pick<RequestInit, 'headers'> = {}) {
+    return apiRequest<T>(path, {method: 'POST', body: JSON.stringify(body), ...options});
   },
 
   patch<T>(path: string, body: unknown) {

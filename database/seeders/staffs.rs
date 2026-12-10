@@ -13,12 +13,12 @@ pub async fn staffs() -> laravel::Result<()> {
       password: "password",
     }),
   )
-    .await?;
+  .await?;
 
   let staffs = [
-    "Joyce",    // Joy
-    "Bebiana",  // Bibi / Bebe
-    "Bonita",   // Bona
+    "Joyce",   // Joy
+    "Bebiana", // Bibi / Bebe
+    "Bonita",  // Bona
   ];
 
   for name in staffs {
@@ -31,7 +31,7 @@ pub async fn staffs() -> laravel::Result<()> {
         ..
       }),
     )
-      .await?;
+    .await?;
   }
 
   Ok(())
