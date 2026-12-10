@@ -65,6 +65,12 @@ interface ApiInvoice {
   created_at: string;
   status: 'completed' | 'voided' | 'returned';
   z_reading_id?: number | null;
+  gross_amount: number | string;
+  vatable_sales: number | string;
+  vat_amount: number | string;
+  vat_exempt_sales: number | string;
+  zero_rated_sales: number | string;
+  total_discount_amount: number | string;
   net_amount_payable: number | string;
 }
 
@@ -420,6 +426,116 @@ function buildDailyReport(sales: SaleRecord[], day: Date, settings: PrintSetting
   <div class="total"><span>${sales.length} ${sales.length === 1 ? 'sale' : 'sales'}</span><span class="num">${formatPrice(
     grandTotal,
   )}</span></div>
+  <footer class="supplier">
+    ${supplierDetails.map((detail) => `<p class="supplier-details">${escapeHtml(detail)}</p>`).join('')}
+  </footer>
+</body></html>`;
+}
+
+function buildReceipt(
+  invoice: ApiInvoice,
+  lines: CartLine[],
+  customer: Customer | undefined,
+  payment: Payment,
+  settings: PrintSettings,
+) {
+  const businessDetails = [
+    settings.business_address,
+    settings.business_phone,
+    settings.business_tin ? `TIN: ${settings.business_tin}` : null,
+  ].filter((detail): detail is string => Boolean(detail));
+  const supplierDetails = [
+    settings.pos_supplier_name,
+    settings.pos_supplier_address,
+    settings.pos_supplier_phone,
+    settings.pos_supplier_email,
+    settings.pos_license_number ? `License No.: ${settings.pos_license_number}` : null,
+  ].filter((detail): detail is string => Boolean(detail));
+  const gross = Number(invoice.gross_amount);
+  const discount = Number(invoice.total_discount_amount);
+  const total = Number(invoice.net_amount_payable);
+  const fallbackGross = lines.reduce((sum, line) => sum + priceOf(line) * line.quantity, 0);
+  const actualCost = Number.isFinite(gross) ? gross : fallbackGross;
+  const discountAmount = Number.isFinite(discount) ? discount : 0;
+  const finalCost = Number.isFinite(total) ? total : Math.max(0, actualCost - discountAmount);
+  const change = payment.method === 'Cash' ? Math.max(0, payment.tendered - finalCost) : 0;
+  const categoryFor = (kind: ItemKind) =>
+    kind === 'product' ? 'Products' : kind === 'service' ? 'Services' : 'Packages';
+  const rows = lines
+    .map((line) => {
+      const lineTotal = priceOf(line) * line.quantity;
+      const tags = `${line.kind.toUpperCase()} · CATEGORY: ${categoryFor(line.kind)}`;
+      return `<li class="item">
+        <div class="item-name"><strong>${escapeHtml(line.name)}</strong><span class="tags">${escapeHtml(tags)}</span></div>
+        <span class="num">${line.quantity} × ${formatPrice(priceOf(line))}<br><strong>${formatPrice(lineTotal)}</strong></span>
+      </li>`;
+    })
+    .join('');
+  const vat = Number(invoice.vat_amount);
+  const vatAmount = Number.isFinite(vat) ? vat : 0;
+  const dateText = new Intl.DateTimeFormat('en-PH', {dateStyle: 'medium', timeStyle: 'short'}).format(
+    new Date(invoice.created_at),
+  );
+
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Receipt ${escapeHtml(invoice.serial_number)}</title>
+<style>
+  @page { size: ${settings.printer_width}mm auto; margin: 2mm; }
+  * { box-sizing: border-box; }
+  body { width: ${Math.max(settings.printer_width - 4, 1)}mm; margin: 0 auto; color: #000; font: 3.2mm/1.35 Arial, Helvetica, sans-serif; }
+  .business, .supplier { text-align: center; }
+  .business { margin-bottom: 3mm; }
+  .business-name { font-size: 4.5mm; font-weight: bold; }
+  .business-details, .supplier-details { margin: 1mm 0; }
+  h1 { font-size: 4.2mm; line-height: 1.2; margin: 0; }
+  h2 { border-bottom: 0.3mm solid #000; font-size: 3.5mm; margin: 4mm 0 1mm; padding-bottom: 1mm; }
+  p { margin: 1mm 0 2mm; }
+  .meta { margin-bottom: 3mm; }
+  .customer { font-weight: bold; }
+  ul { list-style: none; margin: 1mm 0; padding: 0; }
+  li { align-items: baseline; display: flex; gap: 1.5mm; justify-content: space-between; padding: 1mm 0; }
+  .item { border-bottom: 0.2mm dashed #888; break-inside: avoid; }
+  .item-name { min-width: 0; }
+  .item-name strong { display: block; overflow-wrap: anywhere; }
+  .tags { display: block; font-size: 2.6mm; text-transform: uppercase; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .row { display: flex; justify-content: space-between; gap: 1.5mm; padding: 0.7mm 0; }
+  .discount { color: #000; }
+  .final-cost { border-top: 0.3mm solid #000; font-weight: bold; margin-top: 1mm; padding-top: 1mm; }
+  .total { border-top: 0.5mm solid #000; display: flex; font-size: 4mm; font-weight: bold; justify-content: space-between; margin-top: 2mm; padding-top: 2mm; }
+  .supplier { border-top: 0.3mm dashed #000; margin-top: 4mm; padding-top: 2mm; }
+</style></head><body>
+  <header class="business">
+    ${settings.business_name ? `<div class="business-name">${escapeHtml(settings.business_name)}</div>` : ''}
+    ${businessDetails.map((detail) => `<p class="business-details">${escapeHtml(detail)}</p>`).join('')}
+  </header>
+  <h1>Receipt #${escapeHtml(invoice.serial_number)}</h1>
+  <p class="meta">${escapeHtml(dateText)}<br><span class="customer">Customer: ${escapeHtml(customer?.name ?? 'Walk-in')}</span></p>
+
+  <section>
+    <h2>Actual cost of billable items</h2>
+    <ul>${rows || '<li>No billable items</li>'}</ul>
+    <div class="row"><span>Actual cost</span><span class="num">${formatPrice(actualCost)}</span></div>
+  </section>
+
+  <section>
+    <h2>Discount breakdown</h2>
+    ${
+      discountAmount > 0
+        ? `<div class="row discount"><span>Discount</span><span class="num">−${formatPrice(discountAmount)}</span></div>`
+        : '<p>No discount applied.</p>'
+    }
+    <div class="row final-cost"><span>Final cost</span><span class="num">${formatPrice(finalCost)}</span></div>
+  </section>
+
+  <section>
+    <h2>Final summary</h2>
+    <div class="row"><span>VATable sales</span><span class="num">${formatPrice(Number(invoice.vatable_sales) || 0)}</span></div>
+    <div class="row"><span>VAT</span><span class="num">${formatPrice(vatAmount)}</span></div>
+    <div class="row"><span>Payment</span><span class="num">${escapeHtml(payment.method)}</span></div>
+    <div class="total"><span>Total</span><span class="num">${formatPrice(finalCost)}</span></div>
+    ${payment.method === 'Cash' ? `<div class="row"><span>Cash received</span><span class="num">${formatPrice(payment.tendered)}</span></div><div class="row"><span>Change</span><span class="num">${formatPrice(change)}</span></div>` : ''}
+  </section>
   <footer class="supplier">
     ${supplierDetails.map((detail) => `<p class="supplier-details">${escapeHtml(detail)}</p>`).join('')}
   </footer>
@@ -2161,11 +2277,14 @@ export default function PointOfSale(settings: PrintSettings) {
     setCheckoutError(undefined);
 
     try {
+      const receiptLines = cart.map((line) => ({...line}));
+      const receiptCustomer = customer ? {...customer} : undefined;
       const invoice = await api.post<ApiInvoice>('/invoices', {
         customer_order_id: activeOrder.id,
         payment_method: payment.method === 'E-wallet' ? 'e_wallet' : payment.method.toLowerCase(),
         cash_received: payment.method === 'Cash' ? payment.tendered : undefined,
       });
+      printHtml(buildReceipt(invoice, receiptLines, receiptCustomer, payment, settings));
       setSales((current) => [toSaleRecord(invoice), ...current.filter((sale) => sale.id !== invoice.id)]);
       setModal(null);
       setActiveOrder(undefined);
@@ -2174,7 +2293,7 @@ export default function PointOfSale(settings: PrintSettings) {
       showToast(
         'success',
         'Sale completed',
-        `Invoice #${invoice.serial_number} · ${formatPrice(Number(invoice.net_amount_payable))} paid by ${payment.method.toLowerCase()}${change > 0 ? ` · change ${formatPrice(change)}` : ''}.`,
+        `Invoice #${invoice.serial_number} · ${formatPrice(Number(invoice.net_amount_payable))} paid by ${payment.method.toLowerCase()}${change > 0 ? ` · change ${formatPrice(change)}` : ''}. Receipt sent to printer.`,
       );
       try {
         await refreshOrders();
