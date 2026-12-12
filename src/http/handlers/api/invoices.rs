@@ -46,6 +46,9 @@ pub struct Checkout {
   #[validate(max_length(20))]
   pub payment_method: Option<String>,
   pub cash_received: Option<Decimal>,
+  pub discount_amount: Option<Decimal>,
+  #[validate(max_length(255))]
+  pub discount_reason: Option<String>,
 }
 
 pub async fn store(
@@ -82,6 +85,21 @@ pub async fn store(
       laravel::abort!(422);
     }
 
+    let discount_amount = input
+      .discount_amount
+      .clone()
+      .unwrap_or_else(|| Decimal::from(0))
+      .round(2);
+    if discount_amount < Decimal::from(0)
+      || (discount_amount > Decimal::from(0)
+        && input
+          .discount_reason
+          .as_ref()
+          .is_none_or(|reason| reason.trim().is_empty()))
+    {
+      laravel::abort!(422);
+    }
+
     let serial_number = next_invoice_serial().await?;
     let zero = Decimal::from(0);
     let mut gross_amount = zero.clone();
@@ -115,6 +133,17 @@ pub async fn store(
       ));
     }
 
+    if discount_amount > gross_amount {
+      laravel::abort!(422);
+    }
+    let net_amount_payable = (&gross_amount - &discount_amount).round(2);
+    let customer_discount_metadata = (discount_amount > Decimal::from(0)).then(|| {
+      serde_json::json!({
+        "amount": discount_amount.to_string(),
+        "reason": input.discount_reason.as_deref().unwrap_or_default().trim(),
+      })
+    });
+
     let invoice = create!(Invoice {
       serial_number,
       z_reading_id: None::<i64>,
@@ -126,9 +155,9 @@ pub async fn store(
       vat_amount: vat_amount.clone(),
       vat_exempt_sales: vat_exempt_sales.clone(),
       zero_rated_sales: zero_rated_sales.clone(),
-      total_discount_amount: zero.clone(),
-      net_amount_payable: gross_amount,
-      customer_discount_metadata: None::<serde_json::Value>,
+      total_discount_amount: discount_amount,
+      net_amount_payable,
+      customer_discount_metadata,
     })
     .await?;
 
