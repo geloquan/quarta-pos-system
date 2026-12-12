@@ -76,10 +76,7 @@ const EMPTY_FORM: BillableForm = {
   service_ids: [],
   vat_type: 'vatable',
   sc_pwd_eligible: false,
-  commission_rules: [
-    {commission_type: 'percentage', commission_value: '0', staff_id: ''},
-    {commission_type: 'percentage', commission_value: '0', staff_id: ''},
-  ],
+  commission_rules: [],
 };
 
 function getErrorMessage(error: unknown): string {
@@ -289,16 +286,11 @@ export default function BillablesPage({auth}: AuthProps) {
         if (currentRules.length > 0) {
           setForm((value) => ({
             ...value,
-            commission_rules: [
-              ...currentRules.map((rule) => ({
-                commission_type: rule.commission_type,
-                commission_value: String(rule.commission_value),
-                staff_id: rule.staff_id == null ? '' : String(rule.staff_id),
-              })),
-              ...(currentRules.length === 1
-                ? [{commission_type: 'percentage' as const, commission_value: '0', staff_id: ''}]
-                : []),
-            ],
+            commission_rules: currentRules.map((rule) => ({
+              commission_type: rule.commission_type,
+              commission_value: String(rule.commission_value),
+              staff_id: rule.staff_id == null ? '' : String(rule.staff_id),
+            })),
           }));
         }
       } catch (requestError: unknown) {
@@ -338,10 +330,7 @@ export default function BillablesPage({auth}: AuthProps) {
       service_ids: billable.services?.map((service) => service.id) ?? [],
       vat_type: billable.vat_type ?? 'vatable',
       sc_pwd_eligible: billable.sc_pwd_eligible ?? false,
-      commission_rules: [
-        {commission_type: 'percentage', commission_value: '0', staff_id: ''},
-        {commission_type: 'percentage', commission_value: '0', staff_id: ''},
-      ],
+      commission_rules: [],
     });
     setDiscountInput('');
     setFormError(undefined);
@@ -356,14 +345,13 @@ export default function BillablesPage({auth}: AuthProps) {
       return;
     }
     if (kind === 'service') {
-      const defaultRules = form.commission_rules.filter((rule) => rule.staff_id === '');
       const duplicateStaff = form.commission_rules.some(
         (rule, index) =>
           rule.staff_id !== '' &&
           form.commission_rules.slice(index + 1).some((other) => other.staff_id === rule.staff_id),
       );
-      if (form.commission_rules.length < 2 || defaultRules.length !== 1 || duplicateStaff) {
-        setFormError('Add at least two commission rules with exactly one default and unique staff assignments.');
+      if (duplicateStaff) {
+        setFormError('Each staff member can have only one commission rule.');
         return;
       }
       if (form.commission_rules.some((rule) => !Number.isFinite(Number(rule.commission_value)))) {
@@ -846,7 +834,7 @@ export default function BillablesPage({auth}: AuthProps) {
             <fieldset className="space-y-3 rounded-xl border border-[#dce4de] p-4">
               <legend className="px-1 text-sm font-medium text-[#52665a]">Commission rules</legend>
               <p className="text-xs text-[#849188]">
-                Add a default rule and one or more staff-specific rules. Staff-specific rules take precedence at checkout.
+                Add a default rule, staff-specific rules, or leave this empty. Staff-specific rules take precedence at checkout.
               </p>
               {commissionLoading ? (
                 <p className="text-sm text-[#849188]">Loading commission settings...</p>
@@ -921,7 +909,6 @@ export default function BillablesPage({auth}: AuthProps) {
                           </label>
                           <button
                             className="self-end rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40"
-                            disabled={form.commission_rules.length <= 2}
                             onClick={() =>
                               setForm((value) => ({
                                 ...value,
