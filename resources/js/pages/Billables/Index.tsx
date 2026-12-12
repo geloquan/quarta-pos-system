@@ -337,6 +337,50 @@ export default function BillablesPage({auth}: AuthProps) {
     setDialogOpen(true);
   }
 
+  function updateCommissionRule(index: number, changes: Partial<CommissionRuleForm>) {
+    setForm((value) => ({
+      ...value,
+      commission_rules: value.commission_rules.map((rule, ruleIndex) =>
+        ruleIndex === index ? {...rule, ...changes} : rule,
+      ),
+    }));
+  }
+
+  function addDefaultCommissionRule() {
+    setForm((value) => ({
+      ...value,
+      commission_rules: [
+        ...value.commission_rules,
+        {commission_type: 'percentage', commission_value: '0', staff_id: ''},
+      ],
+    }));
+  }
+
+  function addStaffCommissionRule() {
+    setForm((value) => {
+      const assignedStaff = new Set(value.commission_rules.map((rule) => rule.staff_id));
+      const nextStaff = staffOptions.find((staff) => !assignedStaff.has(String(staff.id)));
+      return {
+        ...value,
+        commission_rules: [
+          ...value.commission_rules,
+          {
+            commission_type: 'percentage',
+            commission_value: '0',
+            staff_id: nextStaff ? String(nextStaff.id) : '',
+          },
+        ],
+      };
+    });
+  }
+
+  function removeCommissionRule(index: number) {
+    setForm((value) => ({
+      ...value,
+      commission_rules: value.commission_rules.filter((_, ruleIndex) => ruleIndex !== index),
+    }));
+  }
+
   async function saveBillable(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const price = Number(form.price);
@@ -345,13 +389,12 @@ export default function BillablesPage({auth}: AuthProps) {
       return;
     }
     if (kind === 'service') {
-      const duplicateStaff = form.commission_rules.some(
+      const duplicateScopes = form.commission_rules.some(
         (rule, index) =>
-          rule.staff_id !== '' &&
           form.commission_rules.slice(index + 1).some((other) => other.staff_id === rule.staff_id),
       );
-      if (duplicateStaff) {
-        setFormError('Each staff member can have only one commission rule.');
+      if (duplicateScopes) {
+        setFormError('Each staff member can have only one commission rule, and there can be only one default rule.');
         return;
       }
       if (form.commission_rules.some((rule) => !Number.isFinite(Number(rule.commission_value)))) {
@@ -420,6 +463,11 @@ export default function BillablesPage({auth}: AuthProps) {
   const packagePrice = Number(form.price) || 0;
   const discountAmount = servicesTotal - packagePrice;
   const discountPercent = servicesTotal > 0 ? (discountAmount / servicesTotal) * 100 : 0;
+  const defaultCommissionRule = form.commission_rules.find((rule) => rule.staff_id === '');
+  const defaultCommissionRuleIndex = form.commission_rules.findIndex((rule) => rule.staff_id === '');
+  const staffCommissionRules = form.commission_rules
+    .map((rule, index) => ({rule, index}))
+    .filter(({rule}) => rule.staff_id !== '');
   const matchingBillables = useMemo(() => {
     const minimum = minimumPrice === '' ? undefined : Number(minimumPrice);
     const maximum = maximumPrice === '' ? undefined : Number(maximumPrice);
@@ -841,104 +889,146 @@ export default function BillablesPage({auth}: AuthProps) {
               ) : (
                 <>
                   <div className="space-y-3">
-                    {form.commission_rules.map((rule, index) => (
-                      <div key={index} className="rounded-lg border border-[#edf1ed] p-3">
-                        <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
-                          <label className="block text-sm font-medium text-[#52665a]">
-                            Staff
-                            <select
-                              className="mt-1.5 w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-[#263a30]"
-                              onChange={(event) =>
-                                setForm((value) => ({
-                                  ...value,
-                                  commission_rules: value.commission_rules.map((item, itemIndex) =>
-                                    itemIndex === index ? {...item, staff_id: event.target.value} : item,
-                                  ),
-                                }))
-                              }
-                              value={rule.staff_id}
-                            >
-                              <option value="">Default (all staff)</option>
-                              {staffOptions.map((staff) => (
-                                <option key={staff.id} value={staff.id}>
-                                  {staff.name}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
+                    <div className="rounded-lg border border-[#cdded1] bg-[#f8fbf8] p-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-[#263a30]">Default rule</h3>
+                          <p className="text-xs text-[#849188]">Used when no staff-specific rule matches.</p>
+                        </div>
+                        {defaultCommissionRule && (
+                          <button
+                            className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700"
+                            onClick={() => removeCommissionRule(defaultCommissionRuleIndex)}
+                            type="button"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      {defaultCommissionRule ? (
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
                           <label className="block text-sm font-medium text-[#52665a]">
                             Type
                             <select
                               className="mt-1.5 w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-[#263a30]"
                               onChange={(event) =>
-                                setForm((value) => ({
-                                  ...value,
-                                  commission_rules: value.commission_rules.map((item, itemIndex) =>
-                                    itemIndex === index
-                                      ? {...item, commission_type: event.target.value as CommissionType}
-                                      : item,
-                                  ),
-                                }))
+                                updateCommissionRule(defaultCommissionRuleIndex, {
+                                  commission_type: event.target.value as CommissionType,
+                                })
                               }
-                              value={rule.commission_type}
+                              value={defaultCommissionRule.commission_type}
                             >
                               <option value="percentage">Percentage</option>
                               <option value="fixed">Fixed amount</option>
                             </select>
                           </label>
                           <label className="block text-sm font-medium text-[#52665a]">
-                            {rule.commission_type === 'percentage' ? 'Rate (%)' : 'Amount (₱)'}
+                            {defaultCommissionRule.commission_type === 'percentage' ? 'Rate (%)' : 'Amount (₱)'}
                             <input
                               className="mt-1.5 w-full rounded-xl border border-[#dce4de] px-3 py-2.5 text-[#263a30]"
                               min="0"
                               onChange={(event) =>
-                                setForm((value) => ({
-                                  ...value,
-                                  commission_rules: value.commission_rules.map((item, itemIndex) =>
-                                    itemIndex === index
-                                      ? {...item, commission_value: event.target.value}
-                                      : item,
-                                  ),
-                                }))
+                                updateCommissionRule(defaultCommissionRuleIndex, {
+                                  commission_value: event.target.value,
+                                })
                               }
                               required
                               step="0.01"
                               type="number"
-                              value={rule.commission_value}
+                              value={defaultCommissionRule.commission_value}
                             />
                           </label>
-                          <button
-                            className="self-end rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40"
-                            onClick={() =>
-                              setForm((value) => ({
-                                ...value,
-                                commission_rules: value.commission_rules.filter(
-                                  (_, itemIndex) => itemIndex !== index,
-                                ),
-                              }))
-                            }
-                            type="button"
-                          >
-                            Remove
-                          </button>
                         </div>
+                      ) : (
+                        <button
+                          className="mt-3 rounded-lg border border-[#dce4de] px-3 py-2 text-xs font-semibold text-[#52665a]"
+                          onClick={addDefaultCommissionRule}
+                          type="button"
+                        >
+                          Add default rule
+                        </button>
+                      )}
+                    </div>
+                    <div className="rounded-lg border border-[#edf1ed] p-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-[#263a30]">Staff-specific rules</h3>
+                          <p className="text-xs text-[#849188]">These override the default for the selected staff member.</p>
+                        </div>
+                        <button
+                          className="rounded-lg border border-[#dce4de] px-3 py-2 text-xs font-semibold text-[#52665a]"
+                          onClick={addStaffCommissionRule}
+                          type="button"
+                        >
+                          Add staff rule
+                        </button>
                       </div>
-                    ))}
-                    <button
-                      className="rounded-lg border border-[#dce4de] px-3 py-2 text-xs font-semibold text-[#52665a]"
-                      onClick={() =>
-                        setForm((value) => ({
-                          ...value,
-                          commission_rules: [
-                            ...value.commission_rules,
-                            {commission_type: 'percentage', commission_value: '0', staff_id: ''},
-                          ],
-                        }))
-                      }
-                      type="button"
-                    >
-                      Add another rule
-                    </button>
+                      <div className="mt-3 space-y-3">
+                        {staffCommissionRules.length === 0 ? (
+                          <p className="text-xs text-[#849188]">No staff-specific rules configured.</p>
+                        ) : (
+                          staffCommissionRules.map(({rule, index}) => (
+                            <div key={index} className="rounded-lg border border-[#edf1ed] p-3">
+                              <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                                <label className="block text-sm font-medium text-[#52665a]">
+                                  Staff
+                                  <select
+                                    className="mt-1.5 w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-[#263a30]"
+                                    onChange={(event) =>
+                                      updateCommissionRule(index, {staff_id: event.target.value})
+                                    }
+                                    value={rule.staff_id}
+                                  >
+                                    <option value="">Select staff</option>
+                                    {staffOptions.map((staff) => (
+                                      <option key={staff.id} value={staff.id}>
+                                        {staff.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className="block text-sm font-medium text-[#52665a]">
+                                  Type
+                                  <select
+                                    className="mt-1.5 w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-[#263a30]"
+                                    onChange={(event) =>
+                                      updateCommissionRule(index, {
+                                        commission_type: event.target.value as CommissionType,
+                                      })
+                                    }
+                                    value={rule.commission_type}
+                                  >
+                                    <option value="percentage">Percentage</option>
+                                    <option value="fixed">Fixed amount</option>
+                                  </select>
+                                </label>
+                                <label className="block text-sm font-medium text-[#52665a]">
+                                  {rule.commission_type === 'percentage' ? 'Rate (%)' : 'Amount (₱)'}
+                                  <input
+                                    className="mt-1.5 w-full rounded-xl border border-[#dce4de] px-3 py-2.5 text-[#263a30]"
+                                    min="0"
+                                    onChange={(event) =>
+                                      updateCommissionRule(index, {commission_value: event.target.value})
+                                    }
+                                    required
+                                    step="0.01"
+                                    type="number"
+                                    value={rule.commission_value}
+                                  />
+                                </label>
+                                <button
+                                  className="self-end rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700"
+                                  onClick={() => removeCommissionRule(index)}
+                                  type="button"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
                   </div>
                   {commissionError && (
                     <p role="alert" className="text-sm text-red-700">
