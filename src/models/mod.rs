@@ -1,3 +1,4 @@
+mod commission;
 mod customer;
 mod customer_order;
 mod customer_order_item;
@@ -14,6 +15,7 @@ mod staff;
 mod user;
 mod z_reading;
 
+pub use commission::{CommissionPayout, CommissionStatus, DisbursementMethod, StaffCommission};
 pub use customer::{Customer, CustomerFactory};
 pub use customer_order::{CustomerOrder, CustomerOrderFactory};
 pub use customer_order_item::{CustomerOrderItem, CustomerOrderItemFactory};
