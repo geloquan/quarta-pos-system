@@ -52,6 +52,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/invoices", invoices::index);
         route.post("/invoices", invoices::store);
+        route.get("/invoices/{id}/reprint", invoices::reprint);
         route
           .post("/invoices/{id}/void", invoices::void)
           .middleware(Throttle::per_minute(5).bucket("invoice-void"));

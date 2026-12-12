@@ -62,6 +62,7 @@ interface CustomerOrder {
 interface ApiInvoice {
   id: number;
   serial_number: string;
+  customer_order_id?: number | null;
   created_at: string;
   status: 'completed' | 'voided' | 'returned';
   z_reading_id?: number | null;
@@ -74,29 +75,38 @@ interface ApiInvoice {
   net_amount_payable: number | string;
 }
 
+interface ReprintReceipt {
+  invoice: ApiInvoice;
+  order_items: OrderItem[];
+  invoice_items: Array<{unit_price: number | string}>;
+  customer_name?: string | null;
+  payment_method?: string | null;
+  payment_amount?: number | null;
+}
+
 interface Staff {
   id: number;
   name: string;
 }
 
 interface StaffCommission {
-    id: number;
-    invoice_item_id?: number | null;
-    staff_id?: number | null;
-    commission_basis_amount?: number | string | null;
-    commission_amount?: number | string | null;
-    payout_id?: number | null;
-    status?: 'pending' | 'approved' | 'paid' | 'reversed' | null;
-    created_at: string;
+  id: number;
+  invoice_item_id?: number | null;
+  staff_id?: number | null;
+  commission_basis_amount?: number | string | null;
+  commission_amount?: number | string | null;
+  payout_id?: number | null;
+  status?: 'pending' | 'approved' | 'paid' | 'reversed' | null;
+  created_at: string;
 }
 
 interface CommissionPayout {
-    id: number;
-    payout_reference?: string | null;
-    staff_id?: number | null;
-    total_commission_amount?: number | string | null;
-    disbursement_method?: 'cash' | 'gcash' | 'bank_transfer' | null;
-    issued_at?: string | null;
+  id: number;
+  payout_reference?: string | null;
+  staff_id?: number | null;
+  total_commission_amount?: number | string | null;
+  disbursement_method?: 'cash' | 'gcash' | 'bank_transfer' | null;
+  issued_at?: string | null;
 }
 
 interface Adjustment {
@@ -121,10 +131,12 @@ interface HeldOrder extends CustomerOrder {
 interface SaleRecord {
   id: number;
   serial_number: string;
+  customer_order_id?: number | null;
   created_at: string;
   status: 'completed' | 'voided' | 'returned';
   z_reading_id?: number | null;
   total: number;
+  adjustment: boolean;
 }
 
 interface PrintSettings {
@@ -242,6 +254,12 @@ function isToday(iso: string) {
   return new Date(iso).toDateString() === new Date().toDateString();
 }
 
+function isYesterday(iso: string) {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  return new Date(iso).toDateString() === yesterday.toDateString();
+}
+
 function cartLinesFor(order: CustomerOrder, catalog: CatalogItem[], staffs: Staff[]): CartLine[] {
   return (order.items ?? []).map((item) => {
     const kind: ItemKind =
@@ -269,10 +287,12 @@ function toSaleRecord(invoice: ApiInvoice): SaleRecord {
   return {
     id: invoice.id,
     serial_number: invoice.serial_number,
+    customer_order_id: invoice.customer_order_id,
     created_at: invoice.created_at,
     status: invoice.status,
     z_reading_id: invoice.z_reading_id,
     total: Number(invoice.net_amount_payable),
+    adjustment: Number(invoice.total_discount_amount) > 0,
   };
 }
 
@@ -286,35 +306,35 @@ async function loadAllPages<T>(path: string, signal?: AbortSignal): Promise<T[]>
   return [first, ...pages].flatMap((page) => page.data);
 }
 
-async function loadTodaysInvoices(signal?: AbortSignal): Promise<SaleRecord[]> {
-  const today: SaleRecord[] = [];
+async function loadInvoices(signal?: AbortSignal): Promise<SaleRecord[]> {
+  const invoices: SaleRecord[] = [];
   let page = 1;
   let lastPage = 1;
 
   do {
     const response = await api.get<PaginatedResponse<ApiInvoice>>(`/invoices?per_page=100&page=${page}`, signal);
     lastPage = response.last_page;
-    const records = response.data.map(toSaleRecord);
-    today.push(...records.filter((record) => isToday(record.created_at)));
-    if (records.some((record) => !isToday(record.created_at))) break;
+    invoices.push(...response.data.map(toSaleRecord));
     page += 1;
   } while (page <= lastPage);
 
-  return today;
+  return invoices.sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || b.id - a.id,
+  );
 }
 
 async function loadCommissions(staffId: number, status: StaffCommission['status']): Promise<StaffCommission[]> {
-    const first = await api.get<PaginatedResponse<StaffCommission>>(
-        `/commissions?staff_id=${staffId}&status=${status}&per_page=100&page=1`,
-    );
-    const pages = await Promise.all(
-        Array.from({ length: Math.max(0, first.last_page - 1) }, (_, index) =>
-            api.get<PaginatedResponse<StaffCommission>>(
-                `/commissions?staff_id=${staffId}&status=${status}&per_page=100&page=${index + 2}`,
-            ),
-        ),
-    );
-    return [first, ...pages].flatMap((page) => page.data);
+  const first = await api.get<PaginatedResponse<StaffCommission>>(
+    `/commissions?staff_id=${staffId}&status=${status}&per_page=100&page=1`,
+  );
+  const pages = await Promise.all(
+    Array.from({length: Math.max(0, first.last_page - 1)}, (_, index) =>
+      api.get<PaginatedResponse<StaffCommission>>(
+        `/commissions?staff_id=${staffId}&status=${status}&per_page=100&page=${index + 2}`,
+      ),
+    ),
+  );
+  return [first, ...pages].flatMap((page) => page.data);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -555,10 +575,10 @@ function buildReceipt(
   <section>
     <h2>Discount breakdown</h2>
     ${
-      discountAmount > 0
-        ? `<div class="row discount"><span>Discount</span><span class="num">−${formatPrice(discountAmount)}</span></div>`
-        : '<p>No discount applied.</p>'
-    }
+    discountAmount > 0
+      ? `<div class="row discount"><span>Discount</span><span class="num">−${formatPrice(discountAmount)}</span></div>`
+      : '<p>No discount applied.</p>'
+  }
     <div class="row final-cost"><span>Final cost</span><span class="num">${formatPrice(finalCost)}</span></div>
   </section>
 
@@ -577,33 +597,33 @@ function buildReceipt(
 }
 
 function buildCommissionPayoutReport(
-    payout: CommissionPayout,
-    staff: Staff,
-    commissions: StaffCommission[],
-    settings: PrintSettings,
+  payout: CommissionPayout,
+  staff: Staff,
+  commissions: StaffCommission[],
+  settings: PrintSettings,
 ) {
-    const businessDetails = [
-        settings.business_address,
-        settings.business_phone,
-        settings.business_tin ? `TIN: ${settings.business_tin}` : null,
-    ].filter((detail): detail is string => Boolean(detail));
-    const supplierDetails = [
-        settings.pos_supplier_name,
-        settings.pos_supplier_address,
-        settings.pos_supplier_phone,
-        settings.pos_supplier_email,
-        settings.pos_license_number ? `License No.: ${settings.pos_license_number}` : null,
-    ].filter((detail): detail is string => Boolean(detail));
-    const issuedAt = payout.issued_at ? new Date(payout.issued_at) : new Date();
-    const rows = commissions
-        .map((commission) => {
-            const basis = Number(commission.commission_basis_amount) || 0;
-            const amount = Number(commission.commission_amount) || 0;
-            return `<li><span>Item #${commission.invoice_item_id ?? commission.id}<br><small>Basis ${formatPrice(basis)}</small></span><strong class="num">${formatPrice(amount)}</strong></li>`;
-        })
-        .join('');
+  const businessDetails = [
+    settings.business_address,
+    settings.business_phone,
+    settings.business_tin ? `TIN: ${settings.business_tin}` : null,
+  ].filter((detail): detail is string => Boolean(detail));
+  const supplierDetails = [
+    settings.pos_supplier_name,
+    settings.pos_supplier_address,
+    settings.pos_supplier_phone,
+    settings.pos_supplier_email,
+    settings.pos_license_number ? `License No.: ${settings.pos_license_number}` : null,
+  ].filter((detail): detail is string => Boolean(detail));
+  const issuedAt = payout.issued_at ? new Date(payout.issued_at) : new Date();
+  const rows = commissions
+    .map((commission) => {
+      const basis = Number(commission.commission_basis_amount) || 0;
+      const amount = Number(commission.commission_amount) || 0;
+      return `<li><span>Item #${commission.invoice_item_id ?? commission.id}<br><small>Basis ${formatPrice(basis)}</small></span><strong class="num">${formatPrice(amount)}</strong></li>`;
+    })
+    .join('');
 
-    return `<!doctype html>
+  return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Commission payout ${escapeHtml(payout.payout_reference ?? String(payout.id))}</title>
 <style>
   @page { size: ${settings.printer_width}mm auto; margin: 2mm; }
@@ -630,7 +650,7 @@ function buildCommissionPayoutReport(
   <h1>Commission payout</h1>
   <p>Reference: <strong>${escapeHtml(payout.payout_reference ?? String(payout.id))}</strong><br>
   Staff: <strong>${escapeHtml(staff.name)}</strong><br>
-  Issued: ${escapeHtml(new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeStyle: 'short' }).format(issuedAt))}<br>
+  Issued: ${escapeHtml(new Intl.DateTimeFormat('en-PH', {dateStyle: 'medium', timeStyle: 'short'}).format(issuedAt))}<br>
   Method: ${escapeHtml(payout.disbursement_method ?? 'cash')}</p>
   <ul>${rows || '<li>No commission rows</li>'}</ul>
   <div class="total"><span>Total (${commissions.length} ${commissions.length === 1 ? 'row' : 'rows'})</span><span class="num">${formatPrice(Number(payout.total_commission_amount) || 0)}</span></div>
@@ -1054,6 +1074,75 @@ function HeldOrdersModal({
   );
 }
 
+function ReprintReceiptsModal({
+  checkouts,
+  onClose,
+  onSelect,
+  processingId,
+  error,
+}: {
+  checkouts: SaleRecord[];
+  onClose: () => void;
+  onSelect: (checkout: SaleRecord) => void;
+  processingId?: number;
+  error?: string;
+}) {
+  const dateFormat = new Intl.DateTimeFormat('en-PH', {dateStyle: 'medium', timeStyle: 'short'});
+
+  return (
+    <Modal
+      title="Reprint receipts"
+      description="Recent checkouts are listed from newest to oldest."
+      onClose={onClose}
+      footer={
+        <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+          <KeyLabel hotkey="Esc">Close</KeyLabel>
+        </button>
+      }
+    >
+      {error && <p className="mb-3 rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">{error}</p>}
+      {checkouts.length === 0 ? (
+        <p className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">No completed checkouts are available.</p>
+      ) : (
+        <ul className="space-y-2" aria-label="Recent checkouts">
+          {checkouts.map((checkout) => {
+            const eligible = isToday(checkout.created_at) || isYesterday(checkout.created_at);
+            return (
+              <li key={checkout.id}>
+                <button
+                  className={`flex min-h-16 w-full items-center gap-3 rounded-xl border-2 px-4 py-3 text-left transition ${focusRing} ${
+                    eligible
+                      ? 'border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]'
+                      : 'cursor-not-allowed border-[#edf0ed] bg-[#f7f9f7] opacity-60'
+                  }`}
+                  disabled={!eligible || processingId !== undefined}
+                  onClick={() => onSelect(checkout)}
+                  type="button"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-[#29382f]">Receipt #{checkout.serial_number}</span>
+                      {checkout.adjustment && <Pill className="bg-[#fff1cc] text-[#6b4a00]">Adjustment checkout</Pill>}
+                    </span>
+                    <span className="mt-1 block text-sm text-[#728078]">
+                      {dateFormat.format(new Date(checkout.created_at))}
+                      {!eligible && ' · Reprint unavailable after yesterday'}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="block text-base font-bold tabular-nums text-[#244b34]">{formatPrice(checkout.total)}</span>
+                    {processingId === checkout.id && <span className="text-xs text-[#728078]">Loading…</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Modal>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Checkout modal (also used for adjustment checkout)                         */
 
@@ -1449,141 +1538,141 @@ function VoidInvoicePicker({
 }
 
 function CommissionPayoutModal({
-    staffs,
-    payouts,
-    staffLoading,
-    staffError,
-    processing,
-    error,
-    onClose,
-    onConfirm,
-    onReprint,
-}: {
-    staffs: Staff[];
-    payouts: CommissionPayout[];
-    staffLoading: boolean;
-    staffError?: string;
-    processing: boolean;
-    error?: string;
-    onClose: () => void;
-    onConfirm: (staff: Staff) => void;
-    onReprint: (payout: CommissionPayout) => void;
+                                 staffs,
+                                 payouts,
+                                 staffLoading,
+                                 staffError,
+                                 processing,
+                                 error,
+                                 onClose,
+                                 onConfirm,
+                                 onReprint,
+                               }: {
+  staffs: Staff[];
+  payouts: CommissionPayout[];
+  staffLoading: boolean;
+  staffError?: string;
+  processing: boolean;
+  error?: string;
+  onClose: () => void;
+  onConfirm: (staff: Staff) => void;
+  onReprint: (payout: CommissionPayout) => void;
 }) {
-    const [staffId, setStaffId] = useState<number>();
-    const selected = staffs.find((staff) => staff.id === staffId);
+  const [staffId, setStaffId] = useState<number>();
+  const selected = staffs.find((staff) => staff.id === staffId);
 
-    useHotkeys([
-        { keys: 'F8', onTrigger: () => selected && onConfirm(selected) },
-        ...staffs.slice(0, 9).map((staff, index) => ({
-            keys: `Alt+${index + 1}`,
-            onTrigger: () => setStaffId(staff.id),
-        })),
-    ]);
+  useHotkeys([
+    {keys: 'F8', onTrigger: () => selected && onConfirm(selected)},
+    ...staffs.slice(0, 9).map((staff, index) => ({
+      keys: `Alt+${index + 1}`,
+      onTrigger: () => setStaffId(staff.id),
+    })),
+  ]);
 
-    return (
-        <Modal
-            title="Commission payout"
-            description="Choose a staff member. Pending commissions will be approved, paid, and printed as one payout."
-            onClose={onClose}
-            footer={
-                <>
-                    <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
-                        Cancel
-                    </button>
-                    <button
-                        aria-keyshortcuts={ariaKeyShortcuts('F8')}
-                        className={primaryButton}
-                        disabled={!selected || processing}
-                        onClick={() => selected && onConfirm(selected)}
-                        type="button"
-                    >
-                        <KeyLabel hotkey="F8" tone="onDark">
-                            {processing ? 'Generating payout…' : 'Generate and pay'}
-                        </KeyLabel>
-                    </button>
-                </>
-            }
-        >
-            <div className="space-y-3">
-                {error && (
-                    <p className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">
-                        {error}
-                    </p>
-                )}
-                {staffLoading ? (
-                    <div className="h-14 animate-pulse rounded-xl bg-[#edf1ed]" />
-                ) : staffError ? (
-                    <p className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">
-                        {staffError}
-                    </p>
-                ) : staffs.length === 0 ? (
-                    <p className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">
-                        No staff members available.
-                    </p>
-                ) : (
-                    <div className="max-h-72 space-y-2 overflow-y-auto" role="listbox" aria-label="Staff member">
-                        {staffs.map((staff, index) => {
-                            const isSelected = staff.id === staffId;
-                            return (
-                                <button
-                                    key={staff.id}
-                                    aria-keyshortcuts={index < 9 ? ariaKeyShortcuts(`Alt+${index + 1}`) : undefined}
-                                    aria-selected={isSelected}
-                                    className={`flex min-h-14 w-full items-center gap-3 rounded-xl border-2 px-4 text-left transition ${focusRing} ${
-                                        isSelected
-                                            ? 'border-[#38734e] bg-[#e8f0e6]'
-                                            : 'border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]'
-                                    }`}
-                                    onClick={() => setStaffId(staff.id)}
-                                    role="option"
-                                    type="button"
-                                >
-                                    {index < 9 && <KeyTag value={`Alt+${index + 1}`} />}
-                                    <span className="min-w-0 flex-1 truncate font-semibold text-[#29382f]">
+  return (
+    <Modal
+      title="Commission payout"
+      description="Choose a staff member. Pending commissions will be approved, paid, and printed as one payout."
+      onClose={onClose}
+      footer={
+        <>
+          <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+            Cancel
+          </button>
+          <button
+            aria-keyshortcuts={ariaKeyShortcuts('F8')}
+            className={primaryButton}
+            disabled={!selected || processing}
+            onClick={() => selected && onConfirm(selected)}
+            type="button"
+          >
+            <KeyLabel hotkey="F8" tone="onDark">
+              {processing ? 'Generating payout…' : 'Generate and pay'}
+            </KeyLabel>
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {error && (
+          <p className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">
+            {error}
+          </p>
+        )}
+        {staffLoading ? (
+          <div className="h-14 animate-pulse rounded-xl bg-[#edf1ed]"/>
+        ) : staffError ? (
+          <p className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">
+            {staffError}
+          </p>
+        ) : staffs.length === 0 ? (
+          <p className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">
+            No staff members available.
+          </p>
+        ) : (
+          <div className="max-h-72 space-y-2 overflow-y-auto" role="listbox" aria-label="Staff member">
+            {staffs.map((staff, index) => {
+              const isSelected = staff.id === staffId;
+              return (
+                <button
+                  key={staff.id}
+                  aria-keyshortcuts={index < 9 ? ariaKeyShortcuts(`Alt+${index + 1}`) : undefined}
+                  aria-selected={isSelected}
+                  className={`flex min-h-14 w-full items-center gap-3 rounded-xl border-2 px-4 text-left transition ${focusRing} ${
+                    isSelected
+                      ? 'border-[#38734e] bg-[#e8f0e6]'
+                      : 'border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]'
+                  }`}
+                  onClick={() => setStaffId(staff.id)}
+                  role="option"
+                  type="button"
+                >
+                  {index < 9 && <KeyTag value={`Alt+${index + 1}`}/>}
+                  <span className="min-w-0 flex-1 truncate font-semibold text-[#29382f]">
                                         {staff.name}
                                     </span>
-                                    {isSelected && <span className="font-black text-[#38734e]">✓</span>}
-                                </button>
-                            );
-                        })}
-                    </div>
-                )}
-                <p className="text-xs leading-5 text-[#849188]">
-                    The payout includes all approved, unpaid commissions for the selected staff member. A printed
-                    breakdown will open after the API confirms payment.
-                </p>
-                {payouts.length > 0 && (
-                    <section className="border-t border-[#edf0ed] pt-4" aria-label="Recent commission payouts">
-                        <h3 className="text-sm font-semibold text-[#35483d]">Reprint a recent breakdown</h3>
-                        <ul className="mt-2 space-y-2">
-                            {payouts.map((payout) => {
-                                const payoutStaff = staffs.find((staff) => staff.id === payout.staff_id);
-                                if (!payoutStaff) return null;
-                                return (
-                                    <li
-                                        key={payout.id}
-                                        className="flex items-center justify-between gap-3 rounded-xl bg-[#f7f9f7] px-3 py-2"
-                                    >
+                  {isSelected && <span className="font-black text-[#38734e]">✓</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <p className="text-xs leading-5 text-[#849188]">
+          The payout includes all approved, unpaid commissions for the selected staff member. A printed
+          breakdown will open after the API confirms payment.
+        </p>
+        {payouts.length > 0 && (
+          <section className="border-t border-[#edf0ed] pt-4" aria-label="Recent commission payouts">
+            <h3 className="text-sm font-semibold text-[#35483d]">Reprint a recent breakdown</h3>
+            <ul className="mt-2 space-y-2">
+              {payouts.map((payout) => {
+                const payoutStaff = staffs.find((staff) => staff.id === payout.staff_id);
+                if (!payoutStaff) return null;
+                return (
+                  <li
+                    key={payout.id}
+                    className="flex items-center justify-between gap-3 rounded-xl bg-[#f7f9f7] px-3 py-2"
+                  >
                                         <span className="min-w-0 truncate text-sm font-medium text-[#40564a]">
                                             {payoutStaff.name} ·{' '}
-                                            {formatPrice(Number(payout.total_commission_amount) || 0)}
+                                          {formatPrice(Number(payout.total_commission_amount) || 0)}
                                         </span>
-                                        <button
-                                            className={`${secondaryButton} min-h-10 px-3 text-sm`}
-                                            onClick={() => onReprint(payout)}
-                                            type="button"
-                                        >
-                                            Reprint
-                                        </button>
-                                    </li>
-                                );
-                            })}
-                        </ul>
-                    </section>
-                )}
-            </div>
-        </Modal>
-    );
+                    <button
+                      className={`${secondaryButton} min-h-10 px-3 text-sm`}
+                      onClick={() => onReprint(payout)}
+                      type="button"
+                    >
+                      Reprint
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </div>
+    </Modal>
+  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1613,7 +1702,7 @@ interface ActionTileConfig {
 }
 
 /** Size of the action grid. Cells that no action claims render as empty slots. */
-const ACTION_GRID = { columns: 4, rows: 4 };
+const ACTION_GRID = {columns: 4, rows: 4};
 
 const tileClasses: Record<TileTone, { ready: string; tag: KeyTone }> = {
   neutral: {
@@ -2022,17 +2111,19 @@ export default function PointOfSale(settings: PrintSettings) {
   const [staffError, setStaffError] = useState<string>();
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [sales, setSales] = useState<SaleRecord[]>([]);
-    const [modal, setModal] = useState<
-        'customer' | 'held' | 'checkout' | 'adjustment' | 'void-picker' | 'void-confirm' | 'commission-payout' | null
-    >(null);
+  const [modal, setModal] = useState<
+    'customer' | 'held' | 'checkout' | 'adjustment' | 'reprint' | 'void-picker' | 'void-confirm' | 'commission-payout' | null
+  >(null);
   const [selectedVoidInvoice, setSelectedVoidInvoice] = useState<SaleRecord>();
   const [checkoutProcessing, setCheckoutProcessing] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string>();
   const [voidProcessing, setVoidProcessing] = useState(false);
   const [voidError, setVoidError] = useState<string>();
-    const [payoutProcessing, setPayoutProcessing] = useState(false);
-    const [payoutError, setPayoutError] = useState<string>();
-    const [recentPayouts, setRecentPayouts] = useState<CommissionPayout[]>([]);
+  const [reprintProcessingId, setReprintProcessingId] = useState<number>();
+  const [reprintError, setReprintError] = useState<string>();
+  const [payoutProcessing, setPayoutProcessing] = useState(false);
+  const [payoutError, setPayoutError] = useState<string>();
+  const [recentPayouts, setRecentPayouts] = useState<CommissionPayout[]>([]);
   const [pendingItem, setPendingItem] = useState<CatalogItem>();
   const [selectedItemIndex, setSelectedItemIndex] = useState(0);
   const [catalogPage, setCatalogPage] = useState(0);
@@ -2198,7 +2289,7 @@ export default function PointOfSale(settings: PrintSettings) {
 
   useEffect(() => {
     const controller = new AbortController();
-    loadTodaysInvoices(controller.signal)
+    loadInvoices(controller.signal)
       .then(setSales)
       .catch((error) => {
         if (controller.signal.aborted) return;
@@ -2281,7 +2372,7 @@ export default function PointOfSale(settings: PrintSettings) {
   const total = cart.reduce((sum, line) => sum + priceOf(line) * line.quantity, 0);
   const count = cart.length;
   const hasItems = cart.length > 0;
-  const todaysSales = sales;
+  const todaysSales = sales.filter((sale) => isToday(sale.created_at));
 
   const cartPageCount = Math.ceil(cart.length / cartPageSize);
   const pagedCart = cart.slice(cartPage * cartPageSize, (cartPage + 1) * cartPageSize);
@@ -2462,6 +2553,7 @@ export default function PointOfSale(settings: PrintSettings) {
       showToast('info', 'Nothing to print', 'No sales have been completed today.');
       return;
     }
+
     printHtml(buildDailyReport(todaysSales, new Date(), settings));
     const sum = todaysSales.reduce((acc, sale) => acc + sale.total, 0);
     showToast(
@@ -2469,6 +2561,52 @@ export default function PointOfSale(settings: PrintSettings) {
       'Printing today’s sales',
       `${todaysSales.length} ${todaysSales.length === 1 ? 'sale' : 'sales'} · ${formatPrice(sum)}`,
     );
+  }
+
+  async function reprintReceipt(checkout: SaleRecord) {
+    if (reprintProcessingId !== undefined) return;
+    setReprintProcessingId(checkout.id);
+    setReprintError(undefined);
+
+    try {
+      const receipt = await api.get<ReprintReceipt>(`/invoices/${checkout.id}/reprint`);
+      const lines = receipt.order_items.map((item, index) => {
+        const kind: ItemKind =
+          item.payable_type === 'product' ? 'product' : item.payable_type === 'service' ? 'service' : 'package';
+        const entry = items.find((candidate) => candidate.id === item.payable_id && candidate.kind === kind);
+        const snapshot = receipt.invoice_items[index];
+        return {
+          ...(entry ?? {id: item.payable_id, name: `Unavailable ${kind} #${item.payable_id}`, price: 0, kind}),
+          price: snapshot?.unit_price ?? entry?.price ?? 0,
+          quantity: item.quantity,
+          orderItemId: item.id,
+        };
+      });
+      const method: PaymentMethod =
+        receipt.payment_method === 'card'
+          ? 'Card'
+          : receipt.payment_method === 'e_wallet'
+            ? 'E-wallet'
+            : 'Cash';
+      const tendered =
+        receipt.payment_amount == null
+          ? Number(receipt.invoice.net_amount_payable)
+          : receipt.payment_amount / 100;
+      printHtml(
+        buildReceipt(
+          receipt.invoice,
+          lines,
+          receipt.customer_name ? {name: receipt.customer_name} : undefined,
+          {method, total: Number(receipt.invoice.net_amount_payable), tendered},
+          settings,
+        ),
+      );
+      showToast('success', 'Receipt sent to printer', `Receipt #${receipt.invoice.serial_number}.`);
+    } catch (error) {
+      setReprintError(error instanceof ApiError ? error.message : 'Unable to load this receipt for reprinting.');
+    } finally {
+      setReprintProcessingId(undefined);
+    }
   }
 
   const closeModal = useCallback(() => setModal(null), []);
@@ -2519,8 +2657,8 @@ export default function PointOfSale(settings: PrintSettings) {
         customer_order_id: activeOrder.id,
         payment_method: payment.method === 'E-wallet' ? 'e_wallet' : payment.method.toLowerCase(),
         cash_received: payment.method === 'Cash' ? payment.tendered : undefined,
-                discount_amount: payment.adjustment?.direction === 'discount' ? payment.adjustment.amount : undefined,
-                discount_reason: payment.adjustment?.direction === 'discount' ? payment.adjustment.reason : undefined,
+        discount_amount: payment.adjustment?.direction === 'discount' ? payment.adjustment.amount : undefined,
+        discount_reason: payment.adjustment?.direction === 'discount' ? payment.adjustment.reason : undefined,
       });
       printHtml(buildReceipt(invoice, receiptLines, receiptCustomer, payment, settings));
       setSales((current) => [toSaleRecord(invoice), ...current.filter((sale) => sale.id !== invoice.id)]);
@@ -2565,7 +2703,7 @@ export default function PointOfSale(settings: PrintSettings) {
         `A void adjustment was recorded for invoice #${invoice.serial_number}.`,
       );
       try {
-        setSales(await loadTodaysInvoices());
+        setSales(await loadInvoices());
       } catch (error) {
         showToast(
           'error',
@@ -2580,73 +2718,73 @@ export default function PointOfSale(settings: PrintSettings) {
     }
   }
 
-    async function generateCommissionPayout(staff: Staff) {
-        if (payoutProcessing) return;
-        setPayoutProcessing(true);
-        setPayoutError(undefined);
+  async function generateCommissionPayout(staff: Staff) {
+    if (payoutProcessing) return;
+    setPayoutProcessing(true);
+    setPayoutError(undefined);
 
-        try {
-            const pending = await loadCommissions(staff.id, 'pending');
-            for (const commission of pending) {
-                await api.post<StaffCommission>(`/commissions/${commission.id}/approve`, {});
-            }
+    try {
+      const pending = await loadCommissions(staff.id, 'pending');
+      for (const commission of pending) {
+        await api.post<StaffCommission>(`/commissions/${commission.id}/approve`, {});
+      }
 
-            const payout = await api.post<CommissionPayout>('/commission-payouts', {
-                payout_reference: `POS-${Date.now()}-${staff.id}`,
-                staff_id: staff.id,
-                disbursement_method: 'cash',
-            });
-            const paid = await loadCommissions(staff.id, 'paid');
-            const breakdown = paid.filter((commission) => commission.payout_id === payout.id);
+      const payout = await api.post<CommissionPayout>('/commission-payouts', {
+        payout_reference: `POS-${Date.now()}-${staff.id}`,
+        staff_id: staff.id,
+        disbursement_method: 'cash',
+      });
+      const paid = await loadCommissions(staff.id, 'paid');
+      const breakdown = paid.filter((commission) => commission.payout_id === payout.id);
 
-            setRecentPayouts((current) => [payout, ...current.filter((item) => item.id !== payout.id)].slice(0, 10));
-            printHtml(buildCommissionPayoutReport(payout, staff, breakdown, settings));
-            setModal(null);
-            showToast(
-                'success',
-                'Commission payout generated',
-                `${staff.name} · ${formatPrice(Number(payout.total_commission_amount) || 0)} dispensed. Breakdown sent to printer.`,
-            );
-        } catch (error) {
-            setPayoutError(error instanceof ApiError ? error.message : 'Unable to generate the commission payout.');
-        } finally {
-            setPayoutProcessing(false);
-        }
+      setRecentPayouts((current) => [payout, ...current.filter((item) => item.id !== payout.id)].slice(0, 10));
+      printHtml(buildCommissionPayoutReport(payout, staff, breakdown, settings));
+      setModal(null);
+      showToast(
+        'success',
+        'Commission payout generated',
+        `${staff.name} · ${formatPrice(Number(payout.total_commission_amount) || 0)} dispensed. Breakdown sent to printer.`,
+      );
+    } catch (error) {
+      setPayoutError(error instanceof ApiError ? error.message : 'Unable to generate the commission payout.');
+    } finally {
+      setPayoutProcessing(false);
+    }
+  }
+
+  async function openCommissionPayout() {
+    setPayoutError(undefined);
+    setModal('commission-payout');
+    try {
+      const response = await api.get<PaginatedResponse<CommissionPayout>>(
+        '/commission-payouts?per_page=100&page=1',
+      );
+      setRecentPayouts(response.data);
+    } catch (error) {
+      setPayoutError(error instanceof ApiError ? error.message : 'Unable to load recent commission payouts.');
+    }
+  }
+
+  async function reprintCommissionPayout(payout: CommissionPayout) {
+    const staff = staffs.find((candidate) => candidate.id === payout.staff_id);
+    if (!staff) {
+      setPayoutError('The staff member for this payout is no longer available.');
+      return;
     }
 
-    async function openCommissionPayout() {
-        setPayoutError(undefined);
-        setModal('commission-payout');
-        try {
-            const response = await api.get<PaginatedResponse<CommissionPayout>>(
-                '/commission-payouts?per_page=100&page=1',
-            );
-            setRecentPayouts(response.data);
-        } catch (error) {
-            setPayoutError(error instanceof ApiError ? error.message : 'Unable to load recent commission payouts.');
-        }
+    try {
+      const paid = await loadCommissions(staff.id, 'paid');
+      const breakdown = paid.filter((commission) => commission.payout_id === payout.id);
+      printHtml(buildCommissionPayoutReport(payout, staff, breakdown, settings));
+      showToast(
+        'success',
+        'Commission breakdown sent to printer',
+        `${staff.name} · ${payout.payout_reference ?? `Payout #${payout.id}`}.`,
+      );
+    } catch (error) {
+      setPayoutError(error instanceof ApiError ? error.message : 'Unable to load the payout breakdown.');
     }
-
-    async function reprintCommissionPayout(payout: CommissionPayout) {
-        const staff = staffs.find((candidate) => candidate.id === payout.staff_id);
-        if (!staff) {
-            setPayoutError('The staff member for this payout is no longer available.');
-            return;
-        }
-
-        try {
-            const paid = await loadCommissions(staff.id, 'paid');
-            const breakdown = paid.filter((commission) => commission.payout_id === payout.id);
-            printHtml(buildCommissionPayoutReport(payout, staff, breakdown, settings));
-            showToast(
-                'success',
-                'Commission breakdown sent to printer',
-                `${staff.name} · ${payout.payout_reference ?? `Payout #${payout.id}`}.`,
-            );
-        } catch (error) {
-            setPayoutError(error instanceof ApiError ? error.message : 'Unable to load the payout breakdown.');
-        }
-    }
+  }
 
   /**
    * The action grid. To move or add a tile, change its `cell` (1-based row/col, optional rowSpan/colSpan).
@@ -2745,6 +2883,16 @@ export default function PointOfSale(settings: PrintSettings) {
       disabled: staffLoading || staffs.length === 0,
       disabledReason: staffLoading ? 'Loading staff' : 'No staff available',
       onTrigger: () => void openCommissionPayout(),
+    },
+    {
+      id: 'reprint',
+      label: 'Reprint (receipts)',
+      hint: `${sales.length} ${sales.length === 1 ? 'checkout' : 'checkouts'}`,
+      cell: {row: 4, col: 3, colSpan: 2},
+      tone: 'neutral',
+      disabled: sales.length === 0,
+      disabledReason: 'No checkouts yet',
+      onTrigger: () => setModal('reprint'),
     },
   ];
 
@@ -3182,6 +3330,18 @@ export default function PointOfSale(settings: PrintSettings) {
       {modal === 'held' && (
         <HeldOrdersModal orders={held} hasCurrentSale={hasItems} onClose={closeModal} onOpen={openHeldOrder}/>
       )}
+      {modal === 'reprint' && (
+        <ReprintReceiptsModal
+          checkouts={sales.filter((sale) => sale.status === 'completed')}
+          error={reprintError}
+          onClose={() => {
+            setReprintError(undefined);
+            closeModal();
+          }}
+          onSelect={reprintReceipt}
+          processingId={reprintProcessingId}
+        />
+      )}
       {modal === 'checkout' && (
         <CheckoutModal
           adjustable={false}
@@ -3193,17 +3353,17 @@ export default function PointOfSale(settings: PrintSettings) {
           error={checkoutError}
         />
       )}
-            {modal === 'adjustment' && (
-                <CheckoutModal
-                    adjustable
-                    customer={customer}
-                    onClose={closeModal}
-                    onConfirm={completeSale}
-                    subtotal={total}
-                    processing={checkoutProcessing}
-                    error={checkoutError}
-                />
-            )}
+      {modal === 'adjustment' && (
+        <CheckoutModal
+          adjustable
+          customer={customer}
+          onClose={closeModal}
+          onConfirm={completeSale}
+          subtotal={total}
+          processing={checkoutProcessing}
+          error={checkoutError}
+        />
+      )}
       {modal === 'void-picker' && (
         <VoidInvoicePicker
           invoices={voidableSales}
@@ -3227,19 +3387,19 @@ export default function PointOfSale(settings: PrintSettings) {
           onConfirm={voidInvoice}
         />
       )}
-            {modal === 'commission-payout' && (
-                <CommissionPayoutModal
-                    staffs={staffs}
-                    payouts={recentPayouts}
-                    staffLoading={staffLoading}
-                    staffError={staffError}
-                    processing={payoutProcessing}
-                    error={payoutError}
-                    onClose={closeModal}
-                    onConfirm={generateCommissionPayout}
-                    onReprint={reprintCommissionPayout}
-                />
-            )}
+      {modal === 'commission-payout' && (
+        <CommissionPayoutModal
+          staffs={staffs}
+          payouts={recentPayouts}
+          staffLoading={staffLoading}
+          staffError={staffError}
+          processing={payoutProcessing}
+          error={payoutError}
+          onClose={closeModal}
+          onConfirm={generateCommissionPayout}
+          onReprint={reprintCommissionPayout}
+        />
+      )}
       {pendingItem && (
         <AddItemModal
           item={pendingItem}

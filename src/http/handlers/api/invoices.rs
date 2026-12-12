@@ -6,10 +6,12 @@ use laravel::model::{create, update as model_update};
 use laravel::numeric::Decimal;
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
+use serde::Serialize;
 
 use crate::models::{
-  CustomerOrder, CustomerOrderItem, CustomerOrderPayment, Invoice, InvoiceAdjustment, InvoiceAdjustmentType,
-  InvoiceItem, InvoiceSerialCounter, InvoiceStatus, Product, Role, Service, ServicePackage, User,
+  Customer, CustomerOrder, CustomerOrderItem, CustomerOrderPayment, Invoice, InvoiceAdjustment,
+  InvoiceAdjustmentType, InvoiceItem, InvoiceSerialCounter, InvoiceStatus, Product, Role, Service, ServicePackage,
+  User,
 };
 
 #[laravel::query]
@@ -36,6 +38,72 @@ pub async fn index(
     .with_query_string();
 
   Ok(Json(invoices))
+}
+
+#[derive(Serialize)]
+pub struct ReprintReceipt {
+  pub invoice: Invoice,
+  pub order_items: Vec<CustomerOrderItem>,
+  pub invoice_items: Vec<InvoiceItem>,
+  pub customer_name: Option<String>,
+  pub payment_method: Option<String>,
+  pub payment_amount: Option<i64>,
+}
+
+pub async fn reprint(
+  Authenticated(user): Authenticated<User>,
+  Params(id): Params<i64>,
+) -> laravel::Result<Json<ReprintReceipt>> {
+  let invoice = Invoice::query()
+    .filter(Invoice::id.eq(id))
+    .filter((user.role == Role::Staff).then(|| Invoice::cashier_user_id.eq(user.id)))
+    .first_or_fail()
+    .await?;
+
+  if !invoice.created_at.is_today() && !invoice.created_at.is_yesterday() {
+    laravel::abort!(403);
+  }
+
+  let Some(order_id) = invoice.customer_order_id else {
+    laravel::abort!(409);
+  };
+
+  let order = CustomerOrder::query()
+    .filter(CustomerOrder::id.eq(order_id) & CustomerOrder::cashier_user_id.eq(Some(invoice.cashier_user_id)))
+    .first_or_fail()
+    .await?;
+  let order_items = CustomerOrderItem::query()
+    .filter(CustomerOrderItem::customer_order_id.eq(order.id))
+    .order_by(CustomerOrderItem::id.asc())
+    .get()
+    .await?;
+  let customer_name = match order.customer_id {
+    Some(customer_id) => Customer::query()
+      .filter(Customer::id.eq(customer_id))
+      .first()
+      .await?
+      .map(|customer| customer.nickname),
+    None => None,
+  };
+  let payment = CustomerOrderPayment::query()
+    .filter(CustomerOrderPayment::customer_order_id.eq(order.id))
+    .order_by(CustomerOrderPayment::created_at.desc())
+    .first()
+    .await?;
+  let items = InvoiceItem::query()
+    .filter(InvoiceItem::invoice_id.eq(invoice.id))
+    .order_by(InvoiceItem::id.asc())
+    .get()
+    .await?;
+
+  Ok(Json(ReprintReceipt {
+    invoice,
+    order_items,
+    invoice_items: items,
+    customer_name,
+    payment_method: payment.as_ref().map(|value| value.method.clone()),
+    payment_amount: payment.map(|value| value.amount),
+  }))
 }
 
 #[laravel::input]
