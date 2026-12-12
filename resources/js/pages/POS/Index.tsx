@@ -104,9 +104,12 @@ interface CommissionPayout {
   id: number;
   payout_reference?: string | null;
   staff_id?: number | null;
+  period_start?: string | null;
+  period_end?: string | null;
   total_commission_amount?: number | string | null;
   disbursement_method?: 'cash' | 'gcash' | 'bank_transfer' | null;
   issued_at?: string | null;
+  created_at?: string | null;
 }
 
 interface Adjustment {
@@ -323,14 +326,24 @@ async function loadInvoices(signal?: AbortSignal): Promise<SaleRecord[]> {
   );
 }
 
-async function loadCommissions(staffId: number, status: StaffCommission['status']): Promise<StaffCommission[]> {
-  const first = await api.get<PaginatedResponse<StaffCommission>>(
-    `/commissions?staff_id=${staffId}&status=${status}&per_page=100&page=1`,
-  );
+async function loadCommissions(
+  staffId: number,
+  status: StaffCommission['status'],
+  payoutId?: number,
+): Promise<StaffCommission[]> {
+  const params = new URLSearchParams({
+    staff_id: String(staffId),
+    status: String(status),
+    per_page: '100',
+    page: '1',
+  });
+  if (payoutId !== undefined) params.set('payout_id', String(payoutId));
+
+  const first = await api.get<PaginatedResponse<StaffCommission>>(`/commissions?${params.toString()}`);
   const pages = await Promise.all(
     Array.from({length: Math.max(0, first.last_page - 1)}, (_, index) =>
       api.get<PaginatedResponse<StaffCommission>>(
-        `/commissions?staff_id=${staffId}&status=${status}&per_page=100&page=${index + 2}`,
+        `/commissions?${new URLSearchParams({...Object.fromEntries(params), page: String(index + 2)}).toString()}`,
       ),
     ),
   );
@@ -650,7 +663,7 @@ function buildCommissionPayoutReport(
   <h1>Commission payout</h1>
   <p>Reference: <strong>${escapeHtml(payout.payout_reference ?? String(payout.id))}</strong><br>
   Staff: <strong>${escapeHtml(staff.name)}</strong><br>
-  Issued: ${escapeHtml(new Intl.DateTimeFormat('en-PH', {dateStyle: 'medium', timeStyle: 'short'}).format(issuedAt))}<br>
+  Generated: ${escapeHtml(new Intl.DateTimeFormat('en-PH', {dateStyle: 'medium', timeStyle: 'short'}).format(issuedAt))}<br>
   Method: ${escapeHtml(payout.disbursement_method ?? 'cash')}</p>
   <ul>${rows || '<li>No commission rows</li>'}</ul>
   <div class="total"><span>Total (${commissions.length} ${commissions.length === 1 ? 'row' : 'rows'})</span><span class="num">${formatPrice(Number(payout.total_commission_amount) || 0)}</span></div>
@@ -1656,6 +1669,10 @@ function CommissionPayoutModal({
                                         <span className="min-w-0 truncate text-sm font-medium text-[#40564a]">
                                             {payoutStaff.name} ·{' '}
                                           {formatPrice(Number(payout.total_commission_amount) || 0)}
+                                          <br />
+                                          <span className="text-xs font-normal text-[#849188]">
+                                            {formatPayoutDate(payout.issued_at ?? payout.created_at)}
+                                          </span>
                                         </span>
                     <button
                       className={`${secondaryButton} min-h-10 px-3 text-sm`}
@@ -1673,6 +1690,13 @@ function CommissionPayoutModal({
       </div>
     </Modal>
   );
+}
+
+function formatPayoutDate(value?: string | null): string {
+  if (!value) return 'Date unavailable';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Date unavailable';
+  return new Intl.DateTimeFormat('en-PH', {dateStyle: 'medium', timeStyle: 'short'}).format(date);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2729,13 +2753,24 @@ export default function PointOfSale(settings: PrintSettings) {
         await api.post<StaffCommission>(`/commissions/${commission.id}/approve`, {});
       }
 
+      const eligible = await loadCommissions(staff.id, 'approved');
+      const eligibleTotal = eligible.reduce(
+        (total, commission) => total + (Number(commission.commission_amount) || 0),
+        0,
+      );
+      if (eligible.length === 0 || eligibleTotal <= 0) {
+        throw new ApiError(
+          'There are no approved, unpaid commissions with a positive balance for this staff member.',
+          422,
+        );
+      }
+
       const payout = await api.post<CommissionPayout>('/commission-payouts', {
         payout_reference: `POS-${Date.now()}-${staff.id}`,
         staff_id: staff.id,
         disbursement_method: 'cash',
       });
-      const paid = await loadCommissions(staff.id, 'paid');
-      const breakdown = paid.filter((commission) => commission.payout_id === payout.id);
+      const breakdown = await loadCommissions(staff.id, 'paid', payout.id);
 
       setRecentPayouts((current) => [payout, ...current.filter((item) => item.id !== payout.id)].slice(0, 10));
       printHtml(buildCommissionPayoutReport(payout, staff, breakdown, settings));
@@ -2773,8 +2808,7 @@ export default function PointOfSale(settings: PrintSettings) {
     }
 
     try {
-      const paid = await loadCommissions(staff.id, 'paid');
-      const breakdown = paid.filter((commission) => commission.payout_id === payout.id);
+      const breakdown = await loadCommissions(staff.id, 'paid', payout.id);
       printHtml(buildCommissionPayoutReport(payout, staff, breakdown, settings));
       showToast(
         'success',

@@ -12,6 +12,7 @@ use crate::models::{CommissionPayout, CommissionStatus, DisbursementMethod, Role
 #[laravel::query]
 pub struct CommissionFilters {
   pub staff_id: Option<i64>,
+  pub payout_id: Option<i64>,
   pub status: Option<CommissionStatus>,
   #[default = 1]
   #[validate(min_value(1))]
@@ -39,6 +40,7 @@ pub async fn index(
   let commissions = StaffCommission::query()
     .filter(filters.status.map(|status| StaffCommission::status.eq(Some(status))))
     .filter(staff_id.map(|id| StaffCommission::staff_id.eq(Some(id))))
+    .filter(filters.payout_id.map(|id| StaffCommission::payout_id.eq(Some(id))))
     .order_by(StaffCommission::created_at.desc())
     .order_by(StaffCommission::id.desc())
     .paginate(u64::from(filters.per_page))
