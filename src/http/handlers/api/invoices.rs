@@ -206,7 +206,6 @@ pub async fn store(
       laravel::abort!(422);
     }
     let net_amount_payable = (&gross_amount - &discount_amount).round(2);
-    let is_paid = input.payment_method.is_some();
     let customer_discount_metadata = (discount_amount > Decimal::from(0)).then(|| {
       serde_json::json!({
         "amount": discount_amount.to_string(),
@@ -257,33 +256,28 @@ pub async fn store(
       })
       .await?;
 
-      if is_paid {
-        let Some(staff_id) = service_provider else {
-          continue;
-        };
-        let Some(rule) = current_commission_rule(&billable_type, billable_id, staff_id).await? else {
-          continue;
-        };
-        let commission_value = rule.commission_value.clone();
-        if commission_value <= Decimal::from(0) {
-          continue;
-        }
-        let commission_amount = match rule.commission_type {
-          CommissionType::Percentage => (&invoice_item.line_total * &commission_value / &Decimal::from(100)).round(2),
-          CommissionType::Fixed => commission_value.clone().round(2),
-        };
+      let Some(staff_id) = service_provider else {
+        continue;
+      };
+      let Some(rule) = current_commission_rule(&billable_type, billable_id, staff_id).await? else {
+        continue;
+      };
+      let commission_value = rule.commission_value.clone();
+      let commission_amount = match rule.commission_type {
+        CommissionType::Percentage => (&invoice_item.line_total * &commission_value / &Decimal::from(100)).round(2),
+        CommissionType::Fixed => commission_value.clone().round(2),
+      };
 
-        create!(StaffCommission {
-          invoice_item_id: Some(invoice_item.id),
-          staff_id: Some(staff_id),
-          commission_basis_amount: Some(invoice_item.line_total.clone()),
-          commission_rate_snapshot: Some(commission_value),
-          commission_amount: Some(commission_amount),
-          invoice_adjustment_id: None::<i64>,
-          payout_id: None::<i64>,
-        })
-        .await?;
-      }
+      create!(StaffCommission {
+        invoice_item_id: Some(invoice_item.id),
+        staff_id: Some(staff_id),
+        commission_basis_amount: Some(invoice_item.line_total.clone()),
+        commission_rate_snapshot: Some(commission_value),
+        commission_amount: Some(commission_amount),
+        invoice_adjustment_id: None::<i64>,
+        payout_id: None::<i64>,
+      })
+      .await?;
     }
 
     if let Some(method) = input.payment_method {
@@ -386,7 +380,7 @@ pub async fn void(
     })
     .await?;
 
-    create!(InvoiceAdjustment {
+    let adjustment = create!(InvoiceAdjustment {
       adjustment_serial_number: adjustment_invoice.serial_number,
       original_invoice_id: original.serial_number,
       adjustment_type: InvoiceAdjustmentType::Void,
@@ -397,7 +391,11 @@ pub async fn void(
       voided_vat_exempt_sales: original.vat_exempt_sales,
       voided_total: original.net_amount_payable,
     })
-    .await
+    .await?;
+
+    reverse_invoice_commissions(original.id, adjustment.id).await?;
+
+    Ok(adjustment)
   })
   .await?;
 
@@ -455,18 +453,15 @@ async fn current_commission_rule(
   billable_id: i64,
   staff_id: i64,
 ) -> laravel::Result<Option<BillableCommissionRule>> {
-  if billable_type != "service" {
-    return Ok(None);
-  }
-
   let specific = BillableCommissionRule::query()
     .filter(
       BillableCommissionRule::billable_type.eq(billable_type)
         & BillableCommissionRule::billable_id.eq(billable_id)
         & BillableCommissionRule::staff_id.eq(Some(staff_id))
-        & BillableCommissionRule::is_current.eq(true)
         & BillableCommissionRule::is_active.eq(true),
     )
+    .order_by(BillableCommissionRule::version.desc())
+    .order_by(BillableCommissionRule::id.desc())
     .first()
     .await?;
   if specific.is_some() {
@@ -478,11 +473,52 @@ async fn current_commission_rule(
       BillableCommissionRule::billable_type.eq(billable_type)
         & BillableCommissionRule::billable_id.eq(billable_id)
         & BillableCommissionRule::staff_id.is_null()
-        & BillableCommissionRule::is_current.eq(true)
         & BillableCommissionRule::is_active.eq(true),
     )
+    .order_by(BillableCommissionRule::version.desc())
+    .order_by(BillableCommissionRule::id.desc())
     .first()
     .await
+}
+
+async fn reverse_invoice_commissions(invoice_id: i64, adjustment_id: i64) -> laravel::Result<()> {
+  let invoice_items = InvoiceItem::query()
+    .filter(InvoiceItem::invoice_id.eq(invoice_id))
+    .get()
+    .await?;
+
+  for invoice_item in invoice_items {
+    let commissions = StaffCommission::query()
+      .filter(
+        StaffCommission::invoice_item_id.eq(Some(invoice_item.id)) & StaffCommission::invoice_adjustment_id.is_null(),
+      )
+      .lock_for_update()
+      .get()
+      .await?;
+
+    for commission in commissions {
+      let Some(amount) = commission.commission_amount else {
+        continue;
+      };
+      if amount <= Decimal::from(0) {
+        continue;
+      }
+
+      create!(StaffCommission {
+        invoice_item_id: commission.invoice_item_id,
+        staff_id: commission.staff_id,
+        commission_basis_amount: commission.commission_basis_amount.map(|basis| Decimal::from(0) - basis),
+        commission_rate_snapshot: commission.commission_rate_snapshot,
+        commission_amount: Some(Decimal::from(0) - amount),
+        invoice_adjustment_id: Some(adjustment_id),
+        payout_id: None::<i64>,
+        status: Some(crate::models::CommissionStatus::Reversed),
+      })
+      .await?;
+    }
+  }
+
+  Ok(())
 }
 
 fn amounts_for_line(line_total: &Decimal, vat_type: &str) -> laravel::Result<(Decimal, Decimal, Decimal, Decimal)> {

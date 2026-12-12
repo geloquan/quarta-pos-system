@@ -168,7 +168,7 @@ pub async fn add_item(
 
     validate_billable(&input.payable_type, input.payable_id).await?;
     if let Some(staff_id) = input.service_provider {
-      if input.payable_type != "service" || Staff::query().filter(Staff::id.eq(staff_id)).first().await?.is_none() {
+      if Staff::query().filter(Staff::id.eq(staff_id)).first().await?.is_none() {
         laravel::abort!(422);
       }
     }

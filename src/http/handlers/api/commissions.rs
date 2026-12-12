@@ -51,28 +51,45 @@ pub async fn index(
   Ok(Json(commissions))
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ApproveCommissions {
+  #[validate(required, max_items(100), distinct, each(min_value(1)))]
+  pub commission_ids: Vec<i64>,
+}
+
 pub async fn approve(
   Authenticated(user): Authenticated<User>,
-  Params(id): Params<i64>,
-) -> laravel::Result<Json<StaffCommission>> {
+  Valid(input): Valid<ApproveCommissions>,
+) -> laravel::Result<Json<Vec<StaffCommission>>> {
   authorize_commission_management(&user)?;
 
+  let commission_ids = input.commission_ids;
   let commission = transaction(async move |_| {
-    let commission = StaffCommission::query()
-      .filter(StaffCommission::id.eq(id))
+    let commissions = StaffCommission::query()
+      .filter(StaffCommission::id.is_in(&commission_ids))
       .lock_for_update()
-      .first_or_fail()
+      .get()
       .await?;
-    if commission.status != Some(CommissionStatus::Pending) {
+
+    if commissions.len() != commission_ids.len()
+      || commissions
+        .iter()
+        .any(|commission| commission.status != Some(CommissionStatus::Pending))
+    {
       laravel::abort!(409);
     }
 
-    model_update!(StaffCommission::query().filter(StaffCommission::id.eq(id)) {
+    model_update!(StaffCommission::query().filter(StaffCommission::id.is_in(&commission_ids)) {
       status: Some(CommissionStatus::Approved),
     })
     .await?;
 
-    StaffCommission::find_or_fail(id).await
+    StaffCommission::query()
+      .filter(StaffCommission::id.is_in(&commission_ids))
+      .order_by(StaffCommission::id.asc())
+      .get()
+      .await
   })
   .await?;
 
@@ -97,9 +114,12 @@ pub async fn payouts(
 
 #[laravel::input]
 pub struct IssuePayout {
-  #[validate(required, max_length(255))]
-  pub payout_reference: String,
-  pub staff_id: Option<i64>,
+  #[validate(max_length(255))]
+  pub payout_reference: Option<String>,
+  #[validate(max_items(1000), distinct, each(min_value(1)))]
+  pub commission_ids: Option<Vec<i64>>,
+  #[validate(required, min_value(1))]
+  pub staff_id: i64,
   pub period_start: Option<Timestamp>,
   pub period_end: Option<Timestamp>,
   #[validate(required)]
@@ -131,26 +151,38 @@ pub async fn store_payout(
   authorize_commission_management(&user)?;
 
   let payout = transaction(async move |_| {
-    if CommissionPayout::query()
-      .filter(CommissionPayout::payout_reference.eq(Some(input.payout_reference.clone())))
-      .first()
-      .await?
-      .is_some()
-    {
-      laravel::abort!(422);
+    if let Some(payout_reference) = input.payout_reference.as_ref() {
+      if CommissionPayout::query()
+        .filter(CommissionPayout::payout_reference.eq(Some(payout_reference.clone())))
+        .first()
+        .await?
+        .is_some()
+      {
+        laravel::abort!(422);
+      }
     }
 
-    let mut commission_query = StaffCommission::query()
-      .filter(StaffCommission::status.eq(Some(CommissionStatus::Approved)) & StaffCommission::payout_id.is_null());
-    if let Some(staff_id) = input.staff_id {
-      commission_query = commission_query.filter(StaffCommission::staff_id.eq(Some(staff_id)));
+    let mut commission_query = StaffCommission::query().filter(
+      (StaffCommission::status.eq(Some(CommissionStatus::Approved))
+        | StaffCommission::status.eq(Some(CommissionStatus::Reversed)))
+        & StaffCommission::payout_id.is_null()
+        & StaffCommission::staff_id.eq(Some(input.staff_id)),
+    );
+
+    if let Some(commission_ids) = input.commission_ids.as_ref() {
+      if commission_ids.is_empty() {
+        laravel::abort!(422);
+      }
+      commission_query = commission_query.filter(StaffCommission::id.is_in(commission_ids));
+    } else {
+      if let Some(period_start) = input.period_start.as_ref() {
+        commission_query = commission_query.filter(StaffCommission::created_at.ge(period_start.clone()));
+      }
+      if let Some(period_end) = input.period_end.as_ref() {
+        commission_query = commission_query.filter(StaffCommission::created_at.le(period_end.clone()));
+      }
     }
-    if let Some(period_start) = input.period_start.as_ref() {
-      commission_query = commission_query.filter(StaffCommission::created_at.ge(period_start.clone()));
-    }
-    if let Some(period_end) = input.period_end.as_ref() {
-      commission_query = commission_query.filter(StaffCommission::created_at.le(period_end.clone()));
-    }
+
     let commissions = commission_query.lock_for_update().get().await?;
 
     if commissions.is_empty() {
@@ -165,8 +197,8 @@ pub async fn store_payout(
     }
 
     let payout = create!(CommissionPayout {
-      payout_reference: Some(input.payout_reference),
-      staff_id: input.staff_id,
+      payout_reference: input.payout_reference,
+      staff_id: Some(input.staff_id),
       period_start: input.period_start,
       period_end: input.period_end,
       total_commission_amount: Some(total),
@@ -177,14 +209,29 @@ pub async fn store_payout(
     .await?;
 
     for commission in commissions {
-      model_update!(StaffCommission::query().filter(StaffCommission::id.eq(commission.id)) {
-        payout_id: Some(payout.id),
-        status: Some(CommissionStatus::Paid),
-      })
-      .await?;
+      if commission.status == Some(CommissionStatus::Approved) {
+        model_update!(StaffCommission::query().filter(StaffCommission::id.eq(commission.id)) {
+          payout_id: Some(payout.id),
+          status: Some(CommissionStatus::Paid),
+        })
+        .await?;
+      } else {
+        model_update!(StaffCommission::query().filter(StaffCommission::id.eq(commission.id)) {
+          payout_id: Some(payout.id),
+        })
+        .await?;
+      }
     }
 
-    Ok(payout)
+    let payout_reference = payout
+      .payout_reference
+      .unwrap_or_else(|| format!("COM-{:06}", payout.id));
+    model_update!(CommissionPayout::query().filter(CommissionPayout::id.eq(payout.id)) {
+      payout_reference: Some(payout_reference),
+    })
+    .await?;
+
+    CommissionPayout::find_or_fail(payout.id).await
   })
   .await?;
 

@@ -35,6 +35,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
       table.foreign("staff_id").references("staffs", "id");
 
       table.decimal("commission_basis_amount", 10, 2).nullable();
+      table.decimal("commission_rate_snapshot", 10, 2).nullable();
       table.decimal("commission_amount", 10, 2).nullable();
 
       table.big_integer("invoice_adjustment_id").nullable();

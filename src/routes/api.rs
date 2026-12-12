@@ -28,7 +28,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/staffs/{id}", staffs::destroy);
 
         route.get("/commissions", commissions::index);
-        route.post("/commissions/{id}/approve", commissions::approve);
+        route.post("/commissions/approve", commissions::approve);
         route.get("/commission-payouts", commissions::payouts);
         route.post("/commission-payouts", commissions::store_payout);
 
