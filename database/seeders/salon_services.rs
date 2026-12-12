@@ -10,7 +10,7 @@ pub async fn salon_services() -> laravel::Result<()> {
     User::employee_id.eq("TEST-001"),
     create!(User::factory() {
       name: "Marco Angelo",
-      employee_id: "1111",
+      employee_id: "TEST-001",
       password: "1234",
       role: Role::SuperAdmin
     }),
