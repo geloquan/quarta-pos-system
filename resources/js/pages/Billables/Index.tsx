@@ -21,6 +21,32 @@ interface Billable {
   services?: ServiceChoice[];
 }
 
+interface StaffChoice {
+  id: number;
+  name: string;
+}
+
+type CommissionType = 'percentage' | 'fixed';
+
+interface CommissionRuleForm {
+  commission_type: CommissionType;
+  commission_value: string;
+  staff_id: string;
+}
+
+interface CommissionRule {
+  id: number;
+  billable_type: string;
+  billable_id: number;
+  staff_id: number | null;
+  previous_id: number | null;
+  version: number;
+  is_current: boolean;
+  commission_type: CommissionType;
+  commission_value: number | string;
+  is_active: boolean;
+}
+
 interface ServiceChoice {
   id: number;
   name: string;
@@ -34,6 +60,7 @@ interface BillableForm {
   service_ids: number[];
   vat_type: VatType;
   sc_pwd_eligible: boolean;
+  commission_rules: CommissionRuleForm[];
 }
 
 const TABS: BillableTab[] = [
@@ -49,6 +76,10 @@ const EMPTY_FORM: BillableForm = {
   service_ids: [],
   vat_type: 'vatable',
   sc_pwd_eligible: false,
+  commission_rules: [
+    {commission_type: 'percentage', commission_value: '0', staff_id: ''},
+    {commission_type: 'percentage', commission_value: '0', staff_id: ''},
+  ],
 };
 
 function getErrorMessage(error: unknown): string {
@@ -135,6 +166,10 @@ export default function BillablesPage({auth}: AuthProps) {
   const [servicesLoading, setServicesLoading] = useState(false);
   const [servicesError, setServicesError] = useState<string>();
   const [formError, setFormError] = useState<string>();
+  const [staffOptions, setStaffOptions] = useState<StaffChoice[]>([]);
+  const [commissionRules, setCommissionRules] = useState<CommissionRule[]>([]);
+  const [commissionLoading, setCommissionLoading] = useState(false);
+  const [commissionError, setCommissionError] = useState<string>();
   const [discountMode, setDiscountMode] = useState<'percent' | 'fixed'>('percent');
   const [discountInput, setDiscountInput] = useState('');
   const [deleting, setDeleting] = useState<Billable>();
@@ -227,6 +262,56 @@ export default function BillablesPage({auth}: AuthProps) {
     return () => controller.abort();
   }, [dialogOpen, kind]);
 
+  useEffect(() => {
+    if (!dialogOpen || kind !== 'service') return;
+
+    const controller = new AbortController();
+    setCommissionLoading(true);
+    setCommissionError(undefined);
+
+    async function loadCommissionOptions() {
+      try {
+        const staffResponse = await api.get<PaginatedResponse<StaffChoice>>(
+          '/staffs?page=1&per_page=100',
+          controller.signal,
+        );
+        let rules: CommissionRule[] = [];
+        if (editing) {
+          rules = await api.get<CommissionRule[]>(
+            `/billables/${editing.id}/commission-rules`,
+            controller.signal,
+          );
+        }
+        if (controller.signal.aborted) return;
+        setStaffOptions(staffResponse.data);
+        setCommissionRules(rules);
+        const currentRules = rules.filter((rule) => rule.is_current);
+        if (currentRules.length > 0) {
+          setForm((value) => ({
+            ...value,
+            commission_rules: [
+              ...currentRules.map((rule) => ({
+                commission_type: rule.commission_type,
+                commission_value: String(rule.commission_value),
+                staff_id: rule.staff_id == null ? '' : String(rule.staff_id),
+              })),
+              ...(currentRules.length === 1
+                ? [{commission_type: 'percentage' as const, commission_value: '0', staff_id: ''}]
+                : []),
+            ],
+          }));
+        }
+      } catch (requestError: unknown) {
+        if (!controller.signal.aborted) setCommissionError(getErrorMessage(requestError));
+      } finally {
+        if (!controller.signal.aborted) setCommissionLoading(false);
+      }
+    }
+
+    void loadCommissionOptions();
+    return () => controller.abort();
+  }, [dialogOpen, kind, editing]);
+
   function changeKind(nextKind: BillableKind) {
     setKind(nextKind);
     setPage(1);
@@ -253,6 +338,10 @@ export default function BillablesPage({auth}: AuthProps) {
       service_ids: billable.services?.map((service) => service.id) ?? [],
       vat_type: billable.vat_type ?? 'vatable',
       sc_pwd_eligible: billable.sc_pwd_eligible ?? false,
+      commission_rules: [
+        {commission_type: 'percentage', commission_value: '0', staff_id: ''},
+        {commission_type: 'percentage', commission_value: '0', staff_id: ''},
+      ],
     });
     setDiscountInput('');
     setFormError(undefined);
@@ -266,6 +355,22 @@ export default function BillablesPage({auth}: AuthProps) {
       setFormError('Enter a valid price.');
       return;
     }
+    if (kind === 'service') {
+      const defaultRules = form.commission_rules.filter((rule) => rule.staff_id === '');
+      const duplicateStaff = form.commission_rules.some(
+        (rule, index) =>
+          rule.staff_id !== '' &&
+          form.commission_rules.slice(index + 1).some((other) => other.staff_id === rule.staff_id),
+      );
+      if (form.commission_rules.length < 2 || defaultRules.length !== 1 || duplicateStaff) {
+        setFormError('Add at least two commission rules with exactly one default and unique staff assignments.');
+        return;
+      }
+      if (form.commission_rules.some((rule) => !Number.isFinite(Number(rule.commission_value)))) {
+        setFormError('Enter a valid value for every commission rule.');
+        return;
+      }
+    }
 
     setSaving(true);
     setFormError(undefined);
@@ -276,6 +381,15 @@ export default function BillablesPage({auth}: AuthProps) {
       price,
       ...(kind === 'service_package' ? {service_ids: form.service_ids} : {}),
       ...(kind === 'product' ? {vat_type: form.vat_type, sc_pwd_eligible: form.sc_pwd_eligible} : {}),
+      ...(kind === 'service'
+        ? {
+            commission_rules: form.commission_rules.map((rule) => ({
+              commission_type: rule.commission_type,
+              commission_value: Number(rule.commission_value),
+              staff_id: rule.staff_id ? Number(rule.staff_id) : null,
+            })),
+          }
+        : {}),
     };
 
     try {
@@ -728,6 +842,149 @@ export default function BillablesPage({auth}: AuthProps) {
               </button>
             </div>
           </div>
+          {kind === 'service' && (
+            <fieldset className="space-y-3 rounded-xl border border-[#dce4de] p-4">
+              <legend className="px-1 text-sm font-medium text-[#52665a]">Commission rules</legend>
+              <p className="text-xs text-[#849188]">
+                Add a default rule and one or more staff-specific rules. Staff-specific rules take precedence at checkout.
+              </p>
+              {commissionLoading ? (
+                <p className="text-sm text-[#849188]">Loading commission settings...</p>
+              ) : (
+                <>
+                  <div className="space-y-3">
+                    {form.commission_rules.map((rule, index) => (
+                      <div key={index} className="rounded-lg border border-[#edf1ed] p-3">
+                        <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                          <label className="block text-sm font-medium text-[#52665a]">
+                            Staff
+                            <select
+                              className="mt-1.5 w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-[#263a30]"
+                              onChange={(event) =>
+                                setForm((value) => ({
+                                  ...value,
+                                  commission_rules: value.commission_rules.map((item, itemIndex) =>
+                                    itemIndex === index ? {...item, staff_id: event.target.value} : item,
+                                  ),
+                                }))
+                              }
+                              value={rule.staff_id}
+                            >
+                              <option value="">Default (all staff)</option>
+                              {staffOptions.map((staff) => (
+                                <option key={staff.id} value={staff.id}>
+                                  {staff.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block text-sm font-medium text-[#52665a]">
+                            Type
+                            <select
+                              className="mt-1.5 w-full rounded-xl border border-[#dce4de] bg-white px-3 py-2.5 text-[#263a30]"
+                              onChange={(event) =>
+                                setForm((value) => ({
+                                  ...value,
+                                  commission_rules: value.commission_rules.map((item, itemIndex) =>
+                                    itemIndex === index
+                                      ? {...item, commission_type: event.target.value as CommissionType}
+                                      : item,
+                                  ),
+                                }))
+                              }
+                              value={rule.commission_type}
+                            >
+                              <option value="percentage">Percentage</option>
+                              <option value="fixed">Fixed amount</option>
+                            </select>
+                          </label>
+                          <label className="block text-sm font-medium text-[#52665a]">
+                            {rule.commission_type === 'percentage' ? 'Rate (%)' : 'Amount (₱)'}
+                            <input
+                              className="mt-1.5 w-full rounded-xl border border-[#dce4de] px-3 py-2.5 text-[#263a30]"
+                              min="0"
+                              onChange={(event) =>
+                                setForm((value) => ({
+                                  ...value,
+                                  commission_rules: value.commission_rules.map((item, itemIndex) =>
+                                    itemIndex === index
+                                      ? {...item, commission_value: event.target.value}
+                                      : item,
+                                  ),
+                                }))
+                              }
+                              required
+                              step="0.01"
+                              type="number"
+                              value={rule.commission_value}
+                            />
+                          </label>
+                          <button
+                            className="self-end rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40"
+                            disabled={form.commission_rules.length <= 2}
+                            onClick={() =>
+                              setForm((value) => ({
+                                ...value,
+                                commission_rules: value.commission_rules.filter(
+                                  (_, itemIndex) => itemIndex !== index,
+                                ),
+                              }))
+                            }
+                            type="button"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    <button
+                      className="rounded-lg border border-[#dce4de] px-3 py-2 text-xs font-semibold text-[#52665a]"
+                      onClick={() =>
+                        setForm((value) => ({
+                          ...value,
+                          commission_rules: [
+                            ...value.commission_rules,
+                            {commission_type: 'percentage', commission_value: '0', staff_id: ''},
+                          ],
+                        }))
+                      }
+                      type="button"
+                    >
+                      Add another rule
+                    </button>
+                  </div>
+                  {commissionError && (
+                    <p role="alert" className="text-sm text-red-700">
+                      {commissionError}
+                    </p>
+                  )}
+                  {commissionRules.length > 0 && (
+                    <div className="border-t border-[#edf1ed] pt-3">
+                      <p className="text-xs font-medium uppercase tracking-wide text-[#849188]">
+                        Preserved rule versions
+                      </p>
+                      <div className="mt-2 space-y-1 text-xs text-[#52665a]">
+                        {commissionRules.slice(0, 5).map((rule) => (
+                          <p key={rule.id}>
+                            v{rule.version} ·{' '}
+                            {rule.staff_id == null
+                              ? 'Default'
+                              : staffOptions.find((staff) => staff.id === rule.staff_id)?.name ??
+                                `Staff #${rule.staff_id}`}{' '}
+                            ·{' '}
+                            {rule.commission_type === 'percentage'
+                              ? `${rule.commission_value}%`
+                              : formatPeso(Number(rule.commission_value))}
+                            {rule.is_current ? ' · current' : ''}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </fieldset>
+          )}
           {kind === 'service_package' && (
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium text-[#52665a]">

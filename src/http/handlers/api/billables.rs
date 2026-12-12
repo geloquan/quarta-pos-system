@@ -3,10 +3,10 @@ use laravel::http::Created;
 use laravel::model::{create, update as model_update};
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
-use laravel::validation::{Rule, Rules, ValidatesRequest};
+use laravel::validation::{Rule, Rules, Validate, ValidatesRequest};
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Product, Role, Service, ServicePackage, User};
+use crate::models::{BillableCommissionRule, CommissionType, Product, Role, Service, ServicePackage, Staff, User};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -111,6 +111,14 @@ pub struct SaveBillable {
   pub service_ids: Option<Vec<i64>>,
   pub vat_type: Option<String>,
   pub sc_pwd_eligible: Option<bool>,
+  pub commission_rules: Option<Vec<CommissionRuleInput>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Validate)]
+pub struct CommissionRuleInput {
+  pub commission_type: CommissionType,
+  pub commission_value: Decimal,
+  pub staff_id: Option<i64>,
 }
 
 impl ValidatesRequest for SaveBillable {
@@ -125,7 +133,7 @@ impl ValidatesRequest for SaveBillable {
         if matches!(self.kind, BillableKind::ServicePackage) {
           Ok(rules.field("service_ids", [Rule::required(), Rule::min_items(3), Rule::distinct()]))
         } else {
-          Ok(rules)
+          Ok(rules.field("commission_rules", [Rule::required(), Rule::min_items(2)]))
         }
       }
       BillableKind::Product => Ok(
@@ -145,6 +153,7 @@ pub async fn store(
   Valid(input): Valid<SaveBillable>,
 ) -> laravel::Result<Created<serde_json::Value>> {
   authorize_management(&user)?;
+  reject_commission_fields_for_non_services(&input)?;
 
   let billable = match input.kind {
     BillableKind::Service => create_service(input, &user).await?,
@@ -161,6 +170,7 @@ pub async fn update(
   Valid(input): Valid<SaveBillable>,
 ) -> laravel::Result<Created<serde_json::Value>> {
   authorize_management(&user)?;
+  reject_commission_fields_for_non_services(&input)?;
 
   let billable = match input.kind {
     BillableKind::Service => update_service(id, input, user).await?,
@@ -169,6 +179,22 @@ pub async fn update(
   };
 
   Ok(Created(billable))
+}
+
+pub async fn commission_rules(
+  Authenticated(user): Authenticated<User>,
+  Params(id): Params<i64>,
+) -> laravel::Result<Json<Vec<BillableCommissionRule>>> {
+  authorize_management(&user)?;
+
+  let rules = BillableCommissionRule::query()
+    .filter(BillableCommissionRule::billable_type.eq("service") & BillableCommissionRule::billable_id.eq(id))
+    .order_by(BillableCommissionRule::staff_id.asc())
+    .order_by(BillableCommissionRule::version.desc())
+    .get()
+    .await?;
+
+  Ok(Json(rules))
 }
 
 #[laravel::input]
@@ -287,6 +313,7 @@ pub async fn destroy(
 }
 
 async fn create_service(input: SaveBillable, user: &User) -> laravel::Result<serde_json::Value> {
+  let rules = required_commission_rules(&input)?;
   let service = create!(Service {
     name: input.name,
     description: required(input.description, "description")?,
@@ -297,6 +324,7 @@ async fn create_service(input: SaveBillable, user: &User) -> laravel::Result<ser
     is_current: true,
   })
   .await?;
+  save_service_commission_rules(service.id, None, rules).await?;
 
   serialize(service)
 }
@@ -344,6 +372,7 @@ async fn create_product(input: SaveBillable, user: &User) -> laravel::Result<ser
 
 async fn update_service(id: i64, input: SaveBillable, user: User) -> laravel::Result<serde_json::Value> {
   transaction(async move |_| {
+    let rules = required_commission_rules(&input)?;
     let existing = Service::query()
       .filter(Service::id.eq(id) & Service::is_current.eq(true) & Service::deleted_at.is_null())
       .lock_for_update()
@@ -363,8 +392,172 @@ async fn update_service(id: i64, input: SaveBillable, user: User) -> laravel::Re
       is_current: false,
     })
     .await?;
+    version_service_commission_rules(service.id, Some(existing.id), rules).await?;
 
     serialize(service)
+  })
+  .await
+}
+
+async fn version_service_commission_rules(
+  service_id: i64,
+  previous_service_id: Option<i64>,
+  rules: Vec<CommissionRuleInput>,
+) -> laravel::Result<()> {
+  let Some(previous_service_id) = previous_service_id else {
+    save_service_commission_rules(service_id, None, rules).await?;
+    return Ok(());
+  };
+
+  let previous_rules = BillableCommissionRule::query()
+    .filter(
+      BillableCommissionRule::billable_type.eq("service")
+        & BillableCommissionRule::billable_id.eq(previous_service_id)
+        & BillableCommissionRule::is_current.eq(true),
+    )
+    .lock_for_update()
+    .get()
+    .await?;
+  if previous_rules.is_empty() {
+    save_service_commission_rules(service_id, None, rules).await?;
+    return Ok(());
+  }
+
+  validate_commission_rules(&rules).await?;
+  for previous in &previous_rules {
+    let rule = rules
+      .iter()
+      .find(|rule| rule.staff_id == previous.staff_id)
+      .ok_or_else(|| laravel::Error::msg("All existing commission rule scopes must be retained"))?;
+    model_update!(BillableCommissionRule::query().filter(BillableCommissionRule::id.eq(previous.id)) {
+      is_current: false,
+    })
+    .await?;
+    create_rule_version(
+      service_id,
+      Some(previous.id),
+      previous.version + 1,
+      rule.staff_id,
+      rule.commission_type,
+      rule.commission_value.clone(),
+    )
+    .await?;
+  }
+
+  for rule in rules
+    .iter()
+    .filter(|rule| previous_rules.iter().all(|previous| previous.staff_id != rule.staff_id))
+  {
+    create_rule_version(
+      service_id,
+      None,
+      1,
+      rule.staff_id,
+      rule.commission_type,
+      rule.commission_value.clone(),
+    )
+    .await?;
+  }
+
+  Ok(())
+}
+
+async fn save_service_commission_rules(
+  service_id: i64,
+  previous_service_id: Option<i64>,
+  rules: Vec<CommissionRuleInput>,
+) -> laravel::Result<BillableCommissionRule> {
+  validate_commission_rules(&rules).await?;
+
+  let source_rules = if let Some(previous_service_id) = previous_service_id {
+    BillableCommissionRule::query()
+      .filter(
+        BillableCommissionRule::billable_type.eq("service")
+          & BillableCommissionRule::billable_id.eq(previous_service_id)
+          & BillableCommissionRule::is_current.eq(true),
+      )
+      .lock_for_update()
+      .get()
+      .await?
+  } else {
+    Vec::new()
+  };
+  for rule in source_rules.iter() {
+    model_update!(BillableCommissionRule::query().filter(BillableCommissionRule::id.eq(rule.id)) {
+      is_current: false,
+    })
+    .await?;
+  }
+
+  for rule in &rules {
+    let previous = source_rules.iter().find(|previous| previous.staff_id == rule.staff_id);
+    create_rule_version(
+      service_id,
+      previous.map(|rule| rule.id),
+      previous.map_or(1, |rule| rule.version + 1),
+      rule.staff_id,
+      rule.commission_type,
+      rule.commission_value.clone(),
+    )
+    .await?;
+  }
+
+  BillableCommissionRule::query()
+    .filter(
+      BillableCommissionRule::billable_type.eq("service")
+        & BillableCommissionRule::billable_id.eq(service_id)
+        & BillableCommissionRule::is_current.eq(true),
+    )
+    .order_by(BillableCommissionRule::id.asc())
+    .first_or_fail()
+    .await
+}
+
+fn required_commission_rules(input: &SaveBillable) -> laravel::Result<Vec<CommissionRuleInput>> {
+  input
+    .commission_rules
+    .clone()
+    .ok_or_else(|| laravel::Error::msg("commission_rules must contain at least two rules"))
+}
+
+async fn validate_commission_rules(rules: &[CommissionRuleInput]) -> laravel::Result<()> {
+  if rules.len() < 2 || rules.iter().filter(|rule| rule.staff_id.is_none()).count() != 1 {
+    laravel::abort!(422);
+  }
+  for (index, rule) in rules.iter().enumerate() {
+    if rule.commission_value < Decimal::from(0)
+      || rules
+        .iter()
+        .skip(index + 1)
+        .any(|other| other.staff_id == rule.staff_id)
+    {
+      laravel::abort!(422);
+    }
+    if let Some(staff_id) = rule.staff_id {
+      Staff::find_or_fail(staff_id).await?;
+    }
+  }
+  Ok(())
+}
+
+async fn create_rule_version(
+  service_id: i64,
+  previous_id: Option<i64>,
+  version: i64,
+  staff_id: Option<i64>,
+  commission_type: CommissionType,
+  commission_value: Decimal,
+) -> laravel::Result<BillableCommissionRule> {
+  create!(BillableCommissionRule {
+    billable_type: "service",
+    billable_id: service_id,
+    staff_id,
+    previous_id,
+    version,
+    is_current: true,
+    commission_type,
+    commission_value,
+    is_active: true,
   })
   .await
 }
@@ -434,6 +627,14 @@ async fn update_product(id: i64, input: SaveBillable, user: User) -> laravel::Re
 fn authorize_management(user: &User) -> laravel::Result<()> {
   if !matches!(user.role, Role::Admin | Role::SuperAdmin) {
     laravel::abort!(403);
+  }
+
+  Ok(())
+}
+
+fn reject_commission_fields_for_non_services(input: &SaveBillable) -> laravel::Result<()> {
+  if !matches!(input.kind, BillableKind::Service) && input.commission_rules.is_some() {
+    laravel::abort!(422);
   }
 
   Ok(())

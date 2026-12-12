@@ -9,9 +9,9 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::models::{
-  Customer, CustomerOrder, CustomerOrderItem, CustomerOrderPayment, Invoice, InvoiceAdjustment,
-  InvoiceAdjustmentType, InvoiceItem, InvoiceSerialCounter, InvoiceStatus, Product, Role, Service, ServicePackage,
-  User,
+  BillableCommissionRule, CommissionType, Customer, CustomerOrder, CustomerOrderItem, CustomerOrderPayment, Invoice,
+  InvoiceAdjustment, InvoiceAdjustmentType, InvoiceItem, InvoiceSerialCounter, InvoiceStatus, Product, Role, Service,
+  ServicePackage, StaffCommission, User,
 };
 
 #[laravel::query]
@@ -198,6 +198,7 @@ pub async fn store(
         exempt_amount,
         zero_rated_amount,
         line_total,
+        order_item.service_provider,
       ));
     }
 
@@ -205,6 +206,7 @@ pub async fn store(
       laravel::abort!(422);
     }
     let net_amount_payable = (&gross_amount - &discount_amount).round(2);
+    let is_paid = input.payment_method.is_some();
     let customer_discount_metadata = (discount_amount > Decimal::from(0)).then(|| {
       serde_json::json!({
         "amount": discount_amount.to_string(),
@@ -238,11 +240,12 @@ pub async fn store(
       exempt_amount,
       zero_rated_amount,
       line_total,
+      service_provider,
     ) in item_snapshots
     {
-      create!(InvoiceItem {
+      let invoice_item = create!(InvoiceItem {
         invoice_id: invoice.id,
-        billable_type,
+        billable_type: billable_type.clone(),
         billable_id,
         unit_price,
         discount_amount: zero.clone(),
@@ -253,6 +256,34 @@ pub async fn store(
         line_total,
       })
       .await?;
+
+      if is_paid {
+        let Some(staff_id) = service_provider else {
+          continue;
+        };
+        let Some(rule) = current_commission_rule(&billable_type, billable_id, staff_id).await? else {
+          continue;
+        };
+        let commission_value = rule.commission_value.clone();
+        if commission_value <= Decimal::from(0) {
+          continue;
+        }
+        let commission_amount = match rule.commission_type {
+          CommissionType::Percentage => (&invoice_item.line_total * &commission_value / &Decimal::from(100)).round(2),
+          CommissionType::Fixed => commission_value.clone().round(2),
+        };
+
+        create!(StaffCommission {
+          invoice_item_id: Some(invoice_item.id),
+          staff_id: Some(staff_id),
+          commission_basis_amount: Some(invoice_item.line_total.clone()),
+          commission_rate_snapshot: Some(commission_value),
+          commission_amount: Some(commission_amount),
+          invoice_adjustment_id: None::<i64>,
+          payout_id: None::<i64>,
+        })
+        .await?;
+      }
     }
 
     if let Some(method) = input.payment_method {
@@ -398,6 +429,7 @@ async fn current_billable_price(item: &CustomerOrderItem) -> laravel::Result<(De
         .ok_or_else(|| laravel::Error::msg("Product is no longer available"))?;
       Ok((product.price, product.vat_type))
     }
+
     "service" => {
       let service = Service::query()
         .filter(Service::id.eq(item.payable_id) & Service::is_current.eq(true))
@@ -416,6 +448,41 @@ async fn current_billable_price(item: &CustomerOrderItem) -> laravel::Result<(De
     }
     _ => Err(laravel::Error::msg("Unsupported billable type")),
   }
+}
+
+async fn current_commission_rule(
+  billable_type: &str,
+  billable_id: i64,
+  staff_id: i64,
+) -> laravel::Result<Option<BillableCommissionRule>> {
+  if billable_type != "service" {
+    return Ok(None);
+  }
+
+  let specific = BillableCommissionRule::query()
+    .filter(
+      BillableCommissionRule::billable_type.eq(billable_type)
+        & BillableCommissionRule::billable_id.eq(billable_id)
+        & BillableCommissionRule::staff_id.eq(Some(staff_id))
+        & BillableCommissionRule::is_current.eq(true)
+        & BillableCommissionRule::is_active.eq(true),
+    )
+    .first()
+    .await?;
+  if specific.is_some() {
+    return Ok(specific);
+  }
+
+  BillableCommissionRule::query()
+    .filter(
+      BillableCommissionRule::billable_type.eq(billable_type)
+        & BillableCommissionRule::billable_id.eq(billable_id)
+        & BillableCommissionRule::staff_id.is_null()
+        & BillableCommissionRule::is_current.eq(true)
+        & BillableCommissionRule::is_active.eq(true),
+    )
+    .first()
+    .await
 }
 
 fn amounts_for_line(line_total: &Decimal, vat_type: &str) -> laravel::Result<(Decimal, Decimal, Decimal, Decimal)> {

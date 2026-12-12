@@ -19,6 +19,7 @@ pub fn routes(route: &mut Router) {
         route.get("/billables", billables::index);
         route.post("/billables", billables::store);
         route.patch("/billables/{id}", billables::update);
+        route.get("/billables/{id}/commission-rules", billables::commission_rules);
         route.delete("/billables/{id}", billables::destroy);
 
         route.get("/staffs", staffs::index);
