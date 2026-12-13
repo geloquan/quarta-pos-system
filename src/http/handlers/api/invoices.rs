@@ -230,6 +230,10 @@ pub async fn store(
     })
     .await?;
 
+    // (staff_id, commission type, value, first invoice_item_id, basis, amount)
+    let mut commissions: Vec<(i64, std::mem::Discriminant<CommissionType>, Decimal, i64, Decimal, Decimal)> =
+      Vec::new();
+
     for (
       billable_type,
       billable_id,
@@ -263,17 +267,38 @@ pub async fn store(
         continue;
       };
       let commission_value = rule.commission_value.clone();
+      let commission_type = std::mem::discriminant(&rule.commission_type);
       let commission_amount = match rule.commission_type {
         CommissionType::Percentage => (&invoice_item.line_total * &commission_value / &Decimal::from(100)).round(2),
         CommissionType::Fixed => commission_value.clone().round(2),
       };
 
+      match commissions
+        .iter_mut()
+        .find(|c| c.0 == staff_id && c.1 == commission_type && c.2 == commission_value)
+      {
+        Some(existing) => {
+          existing.4 = &existing.4 + &invoice_item.line_total;
+          existing.5 = &existing.5 + &commission_amount;
+        }
+        None => commissions.push((
+          staff_id,
+          commission_type,
+          commission_value,
+          invoice_item.id,
+          invoice_item.line_total.clone(),
+          commission_amount,
+        )),
+      }
+    }
+
+    for (staff_id, _, rate, invoice_item_id, basis, amount) in commissions {
       create!(StaffCommission {
-        invoice_item_id: Some(invoice_item.id),
+        invoice_item_id: Some(invoice_item_id),
         staff_id: Some(staff_id),
-        commission_basis_amount: Some(invoice_item.line_total.clone()),
-        commission_rate_snapshot: Some(commission_value),
-        commission_amount: Some(commission_amount),
+        commission_basis_amount: Some(basis),
+        commission_rate_snapshot: Some(rate),
+        commission_amount: Some(amount),
         invoice_adjustment_id: None::<i64>,
         payout_id: None::<i64>,
       })
