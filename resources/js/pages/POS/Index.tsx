@@ -986,7 +986,7 @@ function CustomerModal({
     return (
         <Modal
             title="Add customer"
-            description="Attach a customer to this sale, or continue as a walk-in."
+            // description="Attach a customer to this sale, or continue as a walk-in."
             onClose={onClose}
             footer={
                 <>
@@ -1179,7 +1179,7 @@ function ReprintReceiptsModal({
         <Modal
             size="lg"
             title="Reprint receipts"
-            description="Recent checkouts are listed from newest to oldest."
+            // description="Recent checkouts are listed from newest to oldest."
             onClose={onClose}
             footer={
                 <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
@@ -1659,9 +1659,10 @@ function VoidInvoicePicker({
 }) {
     return (
         <Modal
-            title="Select invoice to void"
-            description="Only completed invoices from today that are not included in a Z-Reading can be voided."
+            title="Void Invoice"
+            // description="Only completed invoices from today that are not included in a Z-Reading can be voided."
             onClose={onClose}
+            size={'lg'}
             footer={
                 <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
                     Cancel
@@ -1828,7 +1829,7 @@ function CommissionPayoutModal({
     return (
         <Modal
             title="Commission payout"
-            description="Select commission records to approve or include in a payout, then reprint completed payouts when needed."
+            // description="Select commission records to approve or include in a payout, then reprint completed payouts when needed."
             onClose={onClose}
             footer={
                 <>
