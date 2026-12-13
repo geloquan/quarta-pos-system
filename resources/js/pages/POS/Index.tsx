@@ -458,7 +458,13 @@ function escapeHtml(value: string) {
     return value.replace(/[&<>"']/g, (character) => map[character]);
 }
 
-function buildDailyReport(sales: SaleRecord[], day: Date, settings: PrintSettings) {
+function buildDailyReport(
+    sales: SaleRecord[],
+    day: Date,
+    settings: PrintSettings,
+    details: Record<number, InvoicePreview | null>,
+    staffs: Staff[],
+) {
     const dateText = new Intl.DateTimeFormat('en-PH', { dateStyle: 'full' }).format(day);
     const timeFormat = new Intl.DateTimeFormat('en-PH', { timeStyle: 'short' });
     const grandTotal = sales.reduce((sum, sale) => sum + sale.total, 0);
@@ -477,9 +483,17 @@ function buildDailyReport(sales: SaleRecord[], day: Date, settings: PrintSetting
 
     const rows = sales
         .map((sale) => {
+            const status = sale.status === 'completed' ? '' : ` · ${sale.status.toUpperCase()}`;
+            const preview = details[sale.id];
+            const counts = billableCounts(preview?.order_items)
+                .map(({ label, count }) => `${label}: ${count}`)
+                .join(' · ');
+            const serviceStaff = serviceStaffNames(preview?.order_items, staffs).join(', ');
             return `<article class="sale">
         <div class="sale-heading"><span>${timeFormat.format(new Date(sale.created_at))}</span><strong class="num">${formatPrice(sale.total)}</strong></div>
-        <p class="customer">Invoice #${escapeHtml(sale.serial_number)} · ${escapeHtml(sale.status)}</p>
+        <p class="customer">Invoice No. ${escapeHtml(sale.serial_number)}${status}<br>
+        Customer: ${escapeHtml(preview?.customer_name ?? 'Walk-in')}<br>
+        ${escapeHtml(counts || 'No billable items')}${serviceStaff ? `<br>Service staff: ${escapeHtml(serviceStaff)}` : ''}</p>
       </article>`;
         })
         .join('');
@@ -515,7 +529,7 @@ function buildDailyReport(sales: SaleRecord[], day: Date, settings: PrintSetting
     ${settings.business_name ? `<div class="business-name">${escapeHtml(settings.business_name)}</div>` : ''}
     ${businessDetails.map((detail) => `<p class="business-details">${escapeHtml(detail)}</p>`).join('')}
   </header>
-  <h1>Today’s sales</h1>
+  <h1>Daily sales summary</h1>
   <p class="printed">${escapeHtml(dateText)}<br>Printed ${timeFormat.format(new Date())}</p>
   <section>${rows}</section>
   <div class="total"><span>${sales.length} ${sales.length === 1 ? 'sale' : 'sales'}</span><span class="num">${formatPrice(
@@ -559,7 +573,13 @@ function buildReceipt(
     const rows = lines
         .map((line) => {
             const lineTotal = priceOf(line) * line.quantity;
-            const tags = `${line.kind.toUpperCase()} · CATEGORY: ${categoryFor(line.kind)}`;
+            const tags = [
+                line.kind.toUpperCase(),
+                `CATEGORY: ${categoryFor(line.kind)}`,
+                line.staff ? `STAFF: ${line.staff}` : null,
+            ]
+                .filter((tag): tag is string => Boolean(tag))
+                .join(' · ');
             return `<li class="item">
         <div class="item-name"><strong>${escapeHtml(line.name)}</strong><span class="tags">${escapeHtml(tags)}</span></div>
         <span class="num">${line.quantity} × ${formatPrice(priceOf(line))}<br><strong>${formatPrice(lineTotal)}</strong></span>
@@ -604,8 +624,8 @@ function buildReceipt(
     ${settings.business_name ? `<div class="business-name">${escapeHtml(settings.business_name)}</div>` : ''}
     ${businessDetails.map((detail) => `<p class="business-details">${escapeHtml(detail)}</p>`).join('')}
   </header>
-  <h1>Receipt #${escapeHtml(invoice.serial_number)}</h1>
-  <p class="meta">${escapeHtml(dateText)}<br><span class="customer">Customer: ${escapeHtml(customer?.name ?? 'Walk-in')}</span></p>
+  <h1>Sales invoice</h1>
+  <p class="meta">Invoice No. ${escapeHtml(invoice.serial_number)}<br>${escapeHtml(dateText)}<br><span class="customer">Customer: ${escapeHtml(customer?.name ?? 'Walk-in')}</span></p>
 
   <section>
     <h2>Actual cost of billable items</h2>
@@ -1190,7 +1210,7 @@ function ReprintReceiptsModal({
                                                 type="button"
                                             >
                                                 <span className="block font-bold text-[#29382f]">
-                                                    Receipt #{checkout.serial_number}
+                                                    Receipt No. {checkout.serial_number}
                                                 </span>
                                                 <span className="mt-1 block text-sm text-[#728078]">
                                                     {dateFormat.format(new Date(checkout.created_at))}
@@ -1657,7 +1677,7 @@ function VoidInvoicePicker({
                                                     type="button"
                                                 >
                                                     <span className="block font-semibold text-[#29382f]">
-                                                        Invoice #{invoice.serial_number}
+                                                        Invoice No. {invoice.serial_number}
                                                     </span>
                                                     <span className="mt-1 block text-sm text-[#728078]">
                                                         {detailLoading.has(invoice.id)
@@ -2915,13 +2935,34 @@ export default function PointOfSale(settings: PrintSettings) {
         }
     }
 
-    function printDailySales() {
+    async function printDailySales() {
         if (!todaysSales.length) {
             showToast('info', 'Nothing to print', 'No sales have been completed today.');
             return;
         }
 
-        printHtml(buildDailyReport(todaysSales, new Date(), settings));
+        try {
+            const previews = await Promise.all(
+                todaysSales.map(async (sale) => {
+                    if (invoiceDetails[sale.id] !== undefined) return [sale.id, invoiceDetails[sale.id]] as const;
+                    try {
+                        return [sale.id, await api.get<InvoicePreview>(`/invoices/${sale.id}/reprint`)] as const;
+                    } catch {
+                        return [sale.id, null] as const;
+                    }
+                }),
+            );
+            const details = Object.fromEntries(previews) as Record<number, InvoicePreview | null>;
+            setInvoiceDetails((current) => ({ ...current, ...details }));
+            printHtml(buildDailyReport(todaysSales, new Date(), settings, details, staffs));
+        } catch (error) {
+            showToast(
+                'error',
+                'Unable to print daily sales',
+                error instanceof ApiError ? error.message : 'Unable to load invoice details.',
+            );
+            return;
+        }
         const sum = todaysSales.reduce((acc, sale) => acc + sale.total, 0);
         showToast(
             'success',
@@ -2955,6 +2996,12 @@ export default function PointOfSale(settings: PrintSettings) {
                     }),
                     price: snapshot?.unit_price ?? entry?.price ?? 0,
                     quantity: item.quantity,
+                    staff:
+                        item.service_provider == null
+                            ? undefined
+                            : (staffs.find((staff) => staff.id === item.service_provider)?.name ??
+                              `Staff #${item.service_provider}`),
+                    staffId: item.service_provider ?? undefined,
                     orderItemId: item.id,
                 };
             });
@@ -2977,7 +3024,7 @@ export default function PointOfSale(settings: PrintSettings) {
                     settings,
                 ),
             );
-            showToast('success', 'Receipt sent to printer', `Receipt #${receipt.invoice.serial_number}.`);
+            showToast('success', 'Receipt sent to printer', `Receipt No. ${receipt.invoice.serial_number}.`);
         } catch (error) {
             setReprintError(error instanceof ApiError ? error.message : 'Unable to load this receipt for reprinting.');
         } finally {
@@ -3045,7 +3092,7 @@ export default function PointOfSale(settings: PrintSettings) {
             showToast(
                 'success',
                 'Sale completed',
-                `Invoice #${invoice.serial_number} · ${formatPrice(Number(invoice.net_amount_payable))} paid by ${payment.method.toLowerCase()}${change > 0 ? ` · change ${formatPrice(change)}` : ''}. Receipt sent to printer.`,
+                `Invoice No. ${invoice.serial_number} · ${formatPrice(Number(invoice.net_amount_payable))} paid by ${payment.method.toLowerCase()}${change > 0 ? ` · change ${formatPrice(change)}` : ''}. Receipt sent to printer.`,
             );
             try {
                 await refreshOrders();
