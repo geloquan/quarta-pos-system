@@ -15,6 +15,7 @@ interface CatalogItem {
     name: string;
     price: number | string;
     kind: ItemKind;
+    services?: Array<{ name: string }>;
 }
 
 interface CartLine extends CatalogItem {
@@ -192,6 +193,20 @@ function serviceStaffNames(items: OrderItem[] | undefined, staffs: Staff[]) {
     }
 
     return [...names];
+}
+
+function billableDescriptions(items: OrderItem[] | undefined, catalog: CatalogItem[]) {
+    return (items ?? []).map((item) => {
+        const kind: ItemKind =
+            item.payable_type === 'product' ? 'product' : item.payable_type === 'service' ? 'service' : 'package';
+        const entry = catalog.find((candidate) => candidate.id === item.payable_id && candidate.kind === kind);
+        const name = entry?.name ?? `${kind[0].toUpperCase()}${kind.slice(1)} #${item.payable_id}`;
+        const packageServices =
+            kind === 'package' && entry?.services?.length
+                ? ` (Services: ${entry.services.map((service) => service.name).join(', ')})`
+                : '';
+        return `${item.quantity} × ${name}${packageServices}`;
+    });
 }
 
 const categories: Category[] = ['All items', 'Products', 'Services', 'Packages'];
@@ -464,6 +479,7 @@ function buildDailyReport(
     settings: PrintSettings,
     details: Record<number, InvoicePreview | null>,
     staffs: Staff[],
+    catalog: CatalogItem[],
 ) {
     const dateText = new Intl.DateTimeFormat('en-PH', { dateStyle: 'full' }).format(day);
     const timeFormat = new Intl.DateTimeFormat('en-PH', { timeStyle: 'short' });
@@ -489,11 +505,13 @@ function buildDailyReport(
                 .map(({ label, count }) => `${label}: ${count}`)
                 .join(' · ');
             const serviceStaff = serviceStaffNames(preview?.order_items, staffs).join(', ');
+            const billables = billableDescriptions(preview?.order_items, catalog);
             return `<article class="sale">
         <div class="sale-heading"><span>${timeFormat.format(new Date(sale.created_at))}</span><strong class="num">${formatPrice(sale.total)}</strong></div>
         <p class="customer">Invoice No. ${escapeHtml(sale.serial_number)}${status}<br>
         Customer: ${escapeHtml(preview?.customer_name ?? 'Walk-in')}<br>
-        ${escapeHtml(counts || 'No billable items')}${serviceStaff ? `<br>Service staff: ${escapeHtml(serviceStaff)}` : ''}</p>
+        ${escapeHtml(counts || 'No billable items')}<br>
+        ${billables.length ? `Billables: ${billables.map(escapeHtml).join('<br>')}` : 'Billables: None'}${serviceStaff ? `<br>Service staff: ${escapeHtml(serviceStaff)}` : ''}</p>
       </article>`;
         })
         .join('');
@@ -2954,7 +2972,7 @@ export default function PointOfSale(settings: PrintSettings) {
             );
             const details = Object.fromEntries(previews) as Record<number, InvoicePreview | null>;
             setInvoiceDetails((current) => ({ ...current, ...details }));
-            printHtml(buildDailyReport(todaysSales, new Date(), settings, details, staffs));
+            printHtml(buildDailyReport(todaysSales, new Date(), settings, details, staffs, items));
         } catch (error) {
             showToast(
                 'error',
