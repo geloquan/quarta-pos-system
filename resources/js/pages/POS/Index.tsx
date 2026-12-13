@@ -2479,6 +2479,7 @@ export default function PointOfSale(settings: PrintSettings) {
     const [reprintError, setReprintError] = useState<string>();
     const [invoiceDetails, setInvoiceDetails] = useState<Record<number, InvoicePreview | null>>({});
     const [invoiceDetailLoading, setInvoiceDetailLoading] = useState<Set<number>>(new Set());
+    const invoiceDetailRequests = useRef(new Set<number>());
     const [payoutProcessing, setPayoutProcessing] = useState(false);
     const [approvalProcessing, setApprovalProcessing] = useState(false);
     const [payoutError, setPayoutError] = useState<string>();
@@ -2751,40 +2752,30 @@ export default function PointOfSale(settings: PrintSettings) {
                   )
                 : voidableSales;
         const ids = [...new Set(candidates.map((sale) => sale.id))].filter(
-            (id) => invoiceDetails[id] === undefined && !invoiceDetailLoading.has(id),
+            (id) => invoiceDetails[id] === undefined && !invoiceDetailRequests.current.has(id),
         );
         if (ids.length === 0) return;
 
-        let cancelled = false;
+        ids.forEach((id) => invoiceDetailRequests.current.add(id));
         setInvoiceDetailLoading((current) => new Set([...current, ...ids]));
-        void Promise.all(
-            ids.map(async (id) => {
-                try {
-                    const response = await api.get<InvoicePreview>(`/invoices/${id}/reprint`);
-                    return [id, response] as const;
-                } catch {
-                    return [id, null] as const;
-                }
-            }),
-        ).then((results) => {
-            if (cancelled) return;
-            setInvoiceDetails((current) => {
-                const next = { ...current };
-                results.forEach(([id, detail]) => {
-                    next[id] = detail;
+        ids.forEach((id) => {
+            void api
+                .get<InvoicePreview>(`/invoices/${id}/reprint`)
+                .then((detail) => {
+                    setInvoiceDetails((current) => ({ ...current, [id]: detail }));
+                })
+                .catch(() => {
+                    setInvoiceDetails((current) => ({ ...current, [id]: null }));
+                })
+                .finally(() => {
+                    invoiceDetailRequests.current.delete(id);
+                    setInvoiceDetailLoading((current) => {
+                        const next = new Set(current);
+                        next.delete(id);
+                        return next;
+                    });
                 });
-                return next;
-            });
-            setInvoiceDetailLoading((current) => {
-                const next = new Set(current);
-                ids.forEach((id) => next.delete(id));
-                return next;
-            });
         });
-
-        return () => {
-            cancelled = true;
-        };
     }, [invoiceDetails, invoiceDetailLoading, modal, sales, todaysSales, voidableSales]);
 
     // Fit as many basket rows as the panel height allows.
