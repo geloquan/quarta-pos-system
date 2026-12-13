@@ -231,8 +231,14 @@ pub async fn store(
     .await?;
 
     // (staff_id, commission type, value, first invoice_item_id, basis, amount)
-    let mut commissions: Vec<(i64, std::mem::Discriminant<CommissionType>, Decimal, i64, Decimal, Decimal)> =
-      Vec::new();
+    let mut commissions: Vec<(
+      i64,
+      std::mem::Discriminant<CommissionType>,
+      Decimal,
+      i64,
+      Decimal,
+      Decimal,
+    )> = Vec::new();
 
     for (
       billable_type,
@@ -522,10 +528,16 @@ async fn reverse_invoice_commissions(invoice_id: i64, adjustment_id: i64) -> lar
       .await?;
 
     for commission in commissions {
-      let Some(amount) = commission.commission_amount else {
+      let Some(ref amount) = commission.commission_amount else {
+        commission.delete().await?;
         continue;
       };
-      if amount <= Decimal::from(0) {
+      let was_paid = commission.status == Some(crate::models::CommissionStatus::Paid) || commission.payout_id.is_some();
+      if !was_paid {
+        commission.delete().await?;
+        continue;
+      }
+      if amount <= &Decimal::from(0) {
         continue;
       }
 

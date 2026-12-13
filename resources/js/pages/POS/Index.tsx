@@ -698,7 +698,9 @@ function buildCommissionPayoutReport(
         .map((commission) => {
             const basis = Number(commission.commission_basis_amount) || 0;
             const amount = Number(commission.commission_amount) || 0;
-            return `<li><span>Item #${commission.invoice_item_id ?? commission.id}<br><small>Basis ${formatPrice(basis)}</small></span><strong class="num">${formatPrice(amount)}</strong></li>`;
+            const label =
+                amount < 0 ? 'Deduction · voided invoice' : `Item #${commission.invoice_item_id ?? commission.id}`;
+            return `<li><span>${escapeHtml(label)}<br><small>Basis ${formatPrice(basis)}</small></span><strong class="num">${formatPrice(amount)}</strong></li>`;
         })
         .join('');
 
@@ -1788,8 +1790,14 @@ function CommissionPayoutModal({
     );
     const selectedPendingIds = selectedIds.filter((id) => pending.some((commission) => commission.id === id));
     const selectedPayableIds = selectedIds.filter((id) => payable.some((commission) => commission.id === id));
+    const payoutCommissionIds = [
+        ...new Set([
+            ...selectedPayableIds,
+            ...payable.filter((commission) => commission.status === 'reversed').map((commission) => commission.id),
+        ]),
+    ];
     const selectedTotal = commissions
-        .filter((commission) => selectedPayableIds.includes(commission.id))
+        .filter((commission) => payoutCommissionIds.includes(commission.id))
         .reduce((total, commission) => total + (Number(commission.commission_amount) || 0), 0);
 
     useEffect(() => {
@@ -1818,7 +1826,11 @@ function CommissionPayoutModal({
     useHotkeys([
         {
             keys: 'F8',
-            onTrigger: () => selected && selectedPayableIds.length > 0 && onConfirm(selected, selectedPayableIds),
+            onTrigger: () =>
+                selected &&
+                payoutCommissionIds.length > 0 &&
+                selectedTotal > 0 &&
+                onConfirm(selected, payoutCommissionIds),
         },
         ...staffs.slice(0, 9).map((staff, index) => ({
             keys: `Alt+${index + 1}`,
@@ -1847,14 +1859,19 @@ function CommissionPayoutModal({
                     <button
                         aria-keyshortcuts={ariaKeyShortcuts('F8')}
                         className={primaryButton}
-                        disabled={selectedPayableIds.length === 0 || approvalProcessing || payoutProcessing}
-                        onClick={() => selected && onConfirm(selected, selectedPayableIds)}
+                        disabled={
+                            payoutCommissionIds.length === 0 ||
+                            selectedTotal <= 0 ||
+                            approvalProcessing ||
+                            payoutProcessing
+                        }
+                        onClick={() => selected && onConfirm(selected, payoutCommissionIds)}
                         type="button"
                     >
                         <KeyLabel hotkey="F8" tone="onDark">
                             {payoutProcessing
                                 ? 'Generating payout…'
-                                : `Generate and pay (${selectedPayableIds.length})`}
+                                : `Generate and pay (${payoutCommissionIds.length})`}
                         </KeyLabel>
                     </button>
                 </>

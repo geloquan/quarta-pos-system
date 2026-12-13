@@ -173,7 +173,11 @@ pub async fn store_payout(
       if commission_ids.is_empty() {
         laravel::abort!(422);
       }
-      commission_query = commission_query.filter(StaffCommission::id.is_in(commission_ids));
+      // Reversal rows are carried forward automatically so a voided paid
+      // commission is deducted from the next positive payout.
+      commission_query = commission_query.filter(
+        StaffCommission::id.is_in(commission_ids) | StaffCommission::status.eq(Some(CommissionStatus::Reversed)),
+      );
     } else {
       if let Some(period_start) = input.period_start.as_ref() {
         commission_query = commission_query.filter(StaffCommission::created_at.ge(period_start.clone()));
