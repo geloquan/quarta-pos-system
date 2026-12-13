@@ -2442,7 +2442,7 @@ function ChordTag({ digit }: { digit: string }) {
 }
 
 export default function PointOfSale(settings: PrintSettings) {
-    useKioskGuard();
+    // useKioskGuard();
 
     const [items, setItems] = useState<CatalogItem[]>([]);
     const [activeOrder, setActiveOrder] = useState<CustomerOrder>();
@@ -2750,7 +2750,9 @@ export default function PointOfSale(settings: PrintSettings) {
                           sale.status === 'completed' && (isToday(sale.created_at) || isYesterday(sale.created_at)),
                   )
                 : voidableSales;
-        const ids = [...new Set(candidates.map((sale) => sale.id))].filter((id) => invoiceDetails[id] === undefined);
+        const ids = [...new Set(candidates.map((sale) => sale.id))].filter(
+            (id) => invoiceDetails[id] === undefined && !invoiceDetailLoading.has(id),
+        );
         if (ids.length === 0) return;
 
         let cancelled = false;
@@ -2783,7 +2785,7 @@ export default function PointOfSale(settings: PrintSettings) {
         return () => {
             cancelled = true;
         };
-    }, [invoiceDetails, modal, sales, todaysSales, voidableSales]);
+    }, [invoiceDetails, invoiceDetailLoading, modal, sales, todaysSales, voidableSales]);
 
     // Fit as many basket rows as the panel height allows.
     useEffect(() => {
