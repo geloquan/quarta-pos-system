@@ -84,6 +84,8 @@ interface ReprintReceipt {
     payment_amount?: number | null;
 }
 
+type InvoicePreview = Pick<ReprintReceipt, 'order_items' | 'customer_name'>;
+
 interface Staff {
     id: number;
     name: string;
@@ -161,6 +163,35 @@ interface ToastState {
     title: string;
     message?: string;
     open: boolean;
+}
+
+const billableCategoryLabels: Record<string, string> = {
+    product: 'Products',
+    service: 'Services',
+    package: 'Packages',
+    service_package: 'Packages',
+};
+
+function billableCounts(items?: OrderItem[]) {
+    const counts = new Map<string, number>();
+    for (const item of items ?? []) {
+        const label = billableCategoryLabels[item.payable_type] ?? 'Other';
+        counts.set(label, (counts.get(label) ?? 0) + item.quantity);
+    }
+
+    return [...counts.entries()].map(([label, count]) => ({ label, count }));
+}
+
+function serviceStaffNames(items: OrderItem[] | undefined, staffs: Staff[]) {
+    const names = new Set<string>();
+    for (const item of items ?? []) {
+        if (item.payable_type !== 'service' || item.service_provider == null) continue;
+        names.add(
+            staffs.find((staff) => staff.id === item.service_provider)?.name ?? `Staff #${item.service_provider}`,
+        );
+    }
+
+    return [...names];
 }
 
 const categories: Category[] = ['All items', 'Products', 'Services', 'Packages'];
@@ -747,12 +778,14 @@ function Modal({
     onClose,
     children,
     footer,
+    size = 'md',
 }: {
     title: string;
     description?: string;
     onClose: () => void;
     children: ReactNode;
     footer: ReactNode;
+    size?: 'md' | 'lg';
 }) {
     const [shown, setShown] = useState(false);
 
@@ -787,7 +820,7 @@ function Modal({
                 role="dialog"
                 aria-modal="true"
                 aria-label={title}
-                className={`relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/40 bg-white shadow-[0_30px_90px_-20px_rgba(8,24,16,0.7)] transition-all duration-300 ease-out motion-reduce:transition-none ${
+                className={`relative flex max-h-[92vh] w-full ${size === 'lg' ? 'max-w-4xl' : 'max-w-lg'} flex-col overflow-hidden rounded-3xl border border-white/40 bg-white shadow-[0_30px_90px_-20px_rgba(8,24,16,0.7)] transition-all duration-300 ease-out motion-reduce:transition-none ${
                     shown ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-4 scale-95 opacity-0'
                 }`}
             >
@@ -1085,12 +1118,18 @@ function HeldOrdersModal({
 
 function ReprintReceiptsModal({
     checkouts,
+    details,
+    detailLoading,
+    staffs,
     onClose,
     onSelect,
     processingId,
     error,
 }: {
     checkouts: SaleRecord[];
+    details: Record<number, InvoicePreview | null>;
+    detailLoading: Set<number>;
+    staffs: Staff[];
     onClose: () => void;
     onSelect: (checkout: SaleRecord) => void;
     processingId?: number;
@@ -1100,6 +1139,7 @@ function ReprintReceiptsModal({
 
     return (
         <Modal
+            size="lg"
             title="Reprint receipts"
             description="Recent checkouts are listed from newest to oldest."
             onClose={onClose}
@@ -1119,48 +1159,91 @@ function ReprintReceiptsModal({
                     No completed checkouts are available.
                 </p>
             ) : (
-                <ul className="space-y-2" aria-label="Recent checkouts">
-                    {checkouts.map((checkout) => {
-                        const eligible = isToday(checkout.created_at) || isYesterday(checkout.created_at);
-                        return (
-                            <li key={checkout.id}>
-                                <button
-                                    className={`flex min-h-16 w-full items-center gap-3 rounded-xl border-2 px-4 py-3 text-left transition ${focusRing} ${
-                                        eligible
-                                            ? 'border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]'
-                                            : 'cursor-not-allowed border-[#edf0ed] bg-[#f7f9f7] opacity-60'
-                                    }`}
-                                    disabled={!eligible || processingId !== undefined}
-                                    onClick={() => onSelect(checkout)}
-                                    type="button"
-                                >
-                                    <span className="min-w-0 flex-1">
-                                        <span className="flex flex-wrap items-center gap-2">
-                                            <span className="font-bold text-[#29382f]">
-                                                Receipt #{checkout.serial_number}
-                                            </span>
+                <div className="overflow-x-auto rounded-xl border-2 border-[#e1e7e1]">
+                    <table className="w-full min-w-[44rem] text-left" aria-label="Recent checkouts">
+                        <thead className="bg-[#f3f7f2] text-xs font-bold uppercase tracking-wide text-[#728078]">
+                            <tr>
+                                <th className="px-4 py-3">Receipt</th>
+                                <th className="px-4 py-3">Customer</th>
+                                <th className="px-4 py-3">Billables</th>
+                                <th className="px-4 py-3">Service staff</th>
+                                <th className="px-4 py-3 text-right">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#e1e7e1]">
+                            {checkouts.map((checkout) => {
+                                const eligible = isToday(checkout.created_at) || isYesterday(checkout.created_at);
+                                const preview = details[checkout.id];
+                                const counts = billableCounts(preview?.order_items);
+                                const serviceStaff = serviceStaffNames(preview?.order_items, staffs);
+                                return (
+                                    <tr
+                                        className={`transition ${
+                                            eligible ? 'hover:bg-[#f3f8f2]' : 'bg-[#f7f9f7] opacity-60'
+                                        }`}
+                                    >
+                                        <td className="px-4 py-3">
+                                            <button
+                                                className={`text-left ${eligible ? `cursor-pointer ${focusRing}` : 'cursor-not-allowed'}`}
+                                                disabled={!eligible || processingId !== undefined}
+                                                onClick={() => onSelect(checkout)}
+                                                type="button"
+                                            >
+                                                <span className="block font-bold text-[#29382f]">
+                                                    Receipt #{checkout.serial_number}
+                                                </span>
+                                                <span className="mt-1 block text-sm text-[#728078]">
+                                                    {dateFormat.format(new Date(checkout.created_at))}
+                                                    {!eligible && ' · Reprint unavailable after yesterday'}
+                                                </span>
+                                            </button>
                                             {checkout.adjustment && (
-                                                <Pill className="bg-[#fff1cc] text-[#6b4a00]">Adjustment checkout</Pill>
+                                                <Pill className="mt-1 bg-[#fff1cc] text-[#6b4a00]">
+                                                    Adjustment checkout
+                                                </Pill>
                                             )}
-                                        </span>
-                                        <span className="mt-1 block text-sm text-[#728078]">
-                                            {dateFormat.format(new Date(checkout.created_at))}
-                                            {!eligible && ' · Reprint unavailable after yesterday'}
-                                        </span>
-                                    </span>
-                                    <span className="shrink-0 text-right">
-                                        <span className="block text-base font-bold tabular-nums text-[#244b34]">
-                                            {formatPrice(checkout.total)}
-                                        </span>
-                                        {processingId === checkout.id && (
-                                            <span className="text-xs text-[#728078]">Loading…</span>
-                                        )}
-                                    </span>
-                                </button>
-                            </li>
-                        );
-                    })}
-                </ul>
+                                        </td>
+                                        <td className="px-4 py-3 text-sm font-medium text-[#40564a]">
+                                            {detailLoading.has(checkout.id)
+                                                ? 'Loading…'
+                                                : (preview?.customer_name ?? 'Walk-in')}
+                                        </td>
+                                        <td className="px-4 py-3 text-sm text-[#40564a]">
+                                            <span className="flex flex-wrap gap-1.5">
+                                                {counts.map(({ label, count }) => (
+                                                    <Pill key={label} className="bg-[#e8f0e5] text-[#36513b]">
+                                                        {label}: {count}
+                                                    </Pill>
+                                                ))}
+                                            </span>
+                                        </td>
+                                        <td className="px-4 py-3">
+                                            <span className="flex flex-wrap gap-1.5">
+                                                {serviceStaff.length > 0 ? (
+                                                    serviceStaff.map((name) => (
+                                                        <Pill key={name} className="bg-[#e3eef5] text-[#28516b]">
+                                                            {name}
+                                                        </Pill>
+                                                    ))
+                                                ) : (
+                                                    <span className="text-sm text-[#849188]">—</span>
+                                                )}
+                                            </span>
+                                        </td>
+                                        <td className="px-4 py-3 text-right">
+                                            <span className="block text-base font-bold tabular-nums text-[#244b34]">
+                                                {formatPrice(checkout.total)}
+                                            </span>
+                                            {processingId === checkout.id && (
+                                                <span className="text-xs text-[#728078]">Loading…</span>
+                                            )}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
             )}
         </Modal>
     );
@@ -1523,10 +1606,16 @@ function VoidInvoiceModal({
 
 function VoidInvoicePicker({
     invoices,
+    details,
+    detailLoading,
+    staffs,
     onClose,
     onSelect,
 }: {
     invoices: SaleRecord[];
+    details: Record<number, InvoicePreview | null>;
+    detailLoading: Set<number>;
+    staffs: Staff[];
     onClose: () => void;
     onSelect: (invoice: SaleRecord) => void;
 }) {
@@ -1541,20 +1630,80 @@ function VoidInvoicePicker({
                 </button>
             }
         >
-            <ul className="space-y-2">
-                {invoices.map((invoice) => (
-                    <li key={invoice.id}>
-                        <button
-                            className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-4 text-left transition hover:border-[#9dbb9e] hover:bg-[#f3f8f2] ${focusRing}`}
-                            onClick={() => onSelect(invoice)}
-                            type="button"
-                        >
-                            <span className="font-semibold text-[#29382f]">Invoice #{invoice.serial_number}</span>
-                            <span className="font-bold tabular-nums text-[#315b45]">{formatPrice(invoice.total)}</span>
-                        </button>
-                    </li>
-                ))}
-            </ul>
+            <div className="overflow-x-auto rounded-xl border-2 border-[#e1e7e1]">
+                <table className="w-full min-w-[42rem] text-left" aria-label="Invoices available to void">
+                    <thead className="bg-[#f3f7f2] text-xs font-bold uppercase tracking-wide text-[#728078]">
+                        <tr>
+                            <th className="px-4 py-3">Invoice</th>
+                            <th className="px-4 py-3">Customer</th>
+                            <th className="px-4 py-3">Billables</th>
+                            <th className="px-4 py-3">Service staff</th>
+                            <th className="px-4 py-3 text-right">Total</th>
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e1e7e1]">
+                        {invoices.map((invoice) => (
+                            <tr key={invoice.id} className="transition hover:bg-[#f3f8f2]">
+                                {(() => {
+                                    const preview = details[invoice.id];
+                                    const counts = billableCounts(preview?.order_items);
+                                    const serviceStaff = serviceStaffNames(preview?.order_items, staffs);
+                                    return (
+                                        <>
+                                            <td className="px-4 py-3">
+                                                <button
+                                                    className={`text-left ${focusRing}`}
+                                                    onClick={() => onSelect(invoice)}
+                                                    type="button"
+                                                >
+                                                    <span className="block font-semibold text-[#29382f]">
+                                                        Invoice #{invoice.serial_number}
+                                                    </span>
+                                                    <span className="mt-1 block text-sm text-[#728078]">
+                                                        {detailLoading.has(invoice.id)
+                                                            ? 'Loading details…'
+                                                            : 'Select to void'}
+                                                    </span>
+                                                </button>
+                                            </td>
+                                            <td className="px-4 py-3 text-sm font-medium text-[#40564a]">
+                                                {detailLoading.has(invoice.id)
+                                                    ? 'Loading…'
+                                                    : (preview?.customer_name ?? 'Walk-in')}
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                <span className="flex flex-wrap gap-1.5">
+                                                    {counts.map(({ label, count }) => (
+                                                        <Pill key={label} className="bg-[#e8f0e5] text-[#36513b]">
+                                                            {label}: {count}
+                                                        </Pill>
+                                                    ))}
+                                                </span>
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                <span className="flex flex-wrap gap-1.5">
+                                                    {serviceStaff.length > 0 ? (
+                                                        serviceStaff.map((name) => (
+                                                            <Pill key={name} className="bg-[#e3eef5] text-[#28516b]">
+                                                                {name}
+                                                            </Pill>
+                                                        ))
+                                                    ) : (
+                                                        <span className="text-sm text-[#849188]">—</span>
+                                                    )}
+                                                </span>
+                                            </td>
+                                            <td className="px-4 py-3 text-right font-bold tabular-nums text-[#315b45]">
+                                                {formatPrice(invoice.total)}
+                                            </td>
+                                        </>
+                                    );
+                                })()}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
         </Modal>
     );
 }
@@ -2289,6 +2438,8 @@ export default function PointOfSale(settings: PrintSettings) {
     const [voidError, setVoidError] = useState<string>();
     const [reprintProcessingId, setReprintProcessingId] = useState<number>();
     const [reprintError, setReprintError] = useState<string>();
+    const [invoiceDetails, setInvoiceDetails] = useState<Record<number, InvoicePreview | null>>({});
+    const [invoiceDetailLoading, setInvoiceDetailLoading] = useState<Set<number>>(new Set());
     const [payoutProcessing, setPayoutProcessing] = useState(false);
     const [approvalProcessing, setApprovalProcessing] = useState(false);
     const [payoutError, setPayoutError] = useState<string>();
@@ -2549,6 +2700,51 @@ export default function PointOfSale(settings: PrintSettings) {
     const pagedCart = cart.slice(cartPage * cartPageSize, (cartPage + 1) * cartPageSize);
     const hasCart = cart.length > 0;
     const voidableSales = todaysSales.filter((sale) => sale.status === 'completed' && sale.z_reading_id == null);
+
+    useEffect(() => {
+        if (modal !== 'reprint' && modal !== 'void-picker') return;
+
+        const candidates =
+            modal === 'reprint'
+                ? sales.filter(
+                      (sale) =>
+                          sale.status === 'completed' && (isToday(sale.created_at) || isYesterday(sale.created_at)),
+                  )
+                : voidableSales;
+        const ids = [...new Set(candidates.map((sale) => sale.id))].filter((id) => invoiceDetails[id] === undefined);
+        if (ids.length === 0) return;
+
+        let cancelled = false;
+        setInvoiceDetailLoading((current) => new Set([...current, ...ids]));
+        void Promise.all(
+            ids.map(async (id) => {
+                try {
+                    const response = await api.get<InvoicePreview>(`/invoices/${id}/reprint`);
+                    return [id, response] as const;
+                } catch {
+                    return [id, null] as const;
+                }
+            }),
+        ).then((results) => {
+            if (cancelled) return;
+            setInvoiceDetails((current) => {
+                const next = { ...current };
+                results.forEach(([id, detail]) => {
+                    next[id] = detail;
+                });
+                return next;
+            });
+            setInvoiceDetailLoading((current) => {
+                const next = new Set(current);
+                ids.forEach((id) => next.delete(id));
+                return next;
+            });
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [invoiceDetails, modal, sales, todaysSales, voidableSales]);
 
     // Fit as many basket rows as the panel height allows.
     useEffect(() => {
@@ -3545,6 +3741,9 @@ export default function PointOfSale(settings: PrintSettings) {
             {modal === 'reprint' && (
                 <ReprintReceiptsModal
                     checkouts={sales.filter((sale) => sale.status === 'completed')}
+                    details={invoiceDetails}
+                    detailLoading={invoiceDetailLoading}
+                    staffs={staffs}
                     error={reprintError}
                     onClose={() => {
                         setReprintError(undefined);
@@ -3579,6 +3778,9 @@ export default function PointOfSale(settings: PrintSettings) {
             {modal === 'void-picker' && (
                 <VoidInvoicePicker
                     invoices={voidableSales}
+                    details={invoiceDetails}
+                    detailLoading={invoiceDetailLoading}
+                    staffs={staffs}
                     onClose={closeModal}
                     onSelect={(invoice) => {
                         setSelectedVoidInvoice(invoice);
