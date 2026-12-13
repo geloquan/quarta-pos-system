@@ -5,13 +5,19 @@ interface ResponsiveDialogProps {
   onClose: () => void;
   title: ReactNode;
   children: ReactNode;
+  size?: "sm" | "md";
 }
+
+const SIZES = {
+  sm: "md:max-w-lg",
+  md: "md:max-w-2xl",
+};
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Centered modal at md+, bottom sheet below md. */
-export default function ResponsiveDialog({open, onClose, title, children}: ResponsiveDialogProps) {
+export default function ResponsiveDialog({open, onClose, title, children, size = "sm"}: ResponsiveDialogProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -65,7 +71,7 @@ export default function ResponsiveDialog({open, onClose, title, children}: Respo
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl md:max-h-[80vh] md:max-w-lg md:rounded-2xl"
+        className={`relative flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl md:max-h-[80vh] md:rounded-2xl ${SIZES[size]}`}
       >
         <div className="flex items-center justify-between border-b border-[#edf1ed] px-6 py-4">
           <h2 id={titleId} className="font-semibold text-[#263a30]">

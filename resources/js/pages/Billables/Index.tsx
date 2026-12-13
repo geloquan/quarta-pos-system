@@ -807,6 +807,7 @@ export default function BillablesPage({auth}: AuthProps) {
           if (!saving) setDialogOpen(false);
         }}
         title={`${editing ? 'Edit' : 'Add'} ${kind === 'service_package' ? 'service package' : kind}`}
+        size={kind === 'service' ? 'md' : 'sm'}
       >
         <form className="space-y-4 py-5" onSubmit={saveBillable}>
           {editing && (
@@ -1043,7 +1044,15 @@ export default function BillablesPage({auth}: AuthProps) {
                       <div className="mt-2 space-y-1 text-xs text-[#52665a]">
                         {commissionRules.slice(0, 5).map((rule) => (
                           <p key={rule.id}>
-                            v{rule.version} ·{' '}
+                            <span
+                              className={`mr-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                                rule.is_current
+                                  ? 'bg-[#123b32] text-white'
+                                  : 'border border-[#dce4de] bg-[#f1f5ef] text-[#52665a]'
+                              }`}
+                            >
+                              v{rule.version}
+                            </span>
                             {rule.staff_id == null
                               ? 'Default'
                               : staffOptions.find((staff) => staff.id === rule.staff_id)?.name ??
