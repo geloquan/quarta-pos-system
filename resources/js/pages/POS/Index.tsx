@@ -122,6 +122,12 @@ interface CommissionPayout {
     created_at?: string | null;
 }
 
+interface CommissionStaffSummary {
+    pendingCount: number;
+    pendingTotal: number;
+    payoutCount: number;
+}
+
 interface Adjustment {
     direction: 'discount' | 'surcharge';
     amount: number;
@@ -823,19 +829,23 @@ function Modal({
     title,
     description,
     onClose,
+    onEscape,
     children,
     footer,
     size = 'md',
 }: {
-    title: string;
+    title: ReactNode;
     description?: string;
     onClose: () => void;
+    onEscape?: () => void;
     children: ReactNode;
     footer: ReactNode;
     size?: 'md' | 'lg';
 }) {
     const [shown, setShown] = useState(false);
     const panelRef = useRef<HTMLDivElement>(null);
+    const onEscapeRef = useRef(onEscape);
+    onEscapeRef.current = onEscape;
 
     useEffect(() => {
         const frame = requestAnimationFrame(() => setShown(true));
@@ -843,7 +853,9 @@ function Modal({
         document.body.style.overflow = 'hidden';
 
         function onKey(event: KeyboardEvent) {
-            if (event.key === 'Escape') onClose();
+            if (event.key === 'Escape') {
+                (onEscapeRef.current ?? onClose)();
+            }
         }
 
         window.addEventListener('keydown', onKey);
@@ -869,7 +881,7 @@ function Modal({
                 ref={panelRef}
                 role="dialog"
                 aria-modal="true"
-                aria-label={title}
+                aria-label={typeof title === 'string' ? title : 'Dialog'}
                 className={`relative flex max-h-[92vh] w-full ${size === 'lg' ? 'max-w-4xl' : 'max-w-lg'} flex-col overflow-hidden rounded-3xl border border-white/40 bg-white shadow-[0_30px_90px_-20px_rgba(8,24,16,0.7)] transition-all duration-300 ease-out motion-reduce:transition-none ${
                     shown ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-4 scale-95 opacity-0'
                 }`}
@@ -1764,6 +1776,7 @@ function CommissionPayoutModal({
     staffs,
     commissions,
     payouts,
+    summaries,
     staffLoading,
     staffError,
     commissionLoading,
@@ -1779,6 +1792,7 @@ function CommissionPayoutModal({
     staffs: Staff[];
     commissions: StaffCommission[];
     payouts: CommissionPayout[];
+    summaries: Record<number, CommissionStaffSummary>;
     staffLoading: boolean;
     staffError?: string;
     commissionLoading: boolean;
@@ -1791,7 +1805,9 @@ function CommissionPayoutModal({
     onConfirm: (staff: Staff, commissionIds: number[]) => void;
     onReprint: (payout: CommissionPayout) => void;
 }) {
+    const [step, setStep] = useState<'staff' | 'detail'>('staff');
     const [staffId, setStaffId] = useState<number>();
+    const [view, setView] = useState<'commissions' | 'payouts'>('commissions');
     const [selectedIds, setSelectedIds] = useState<number[]>([]);
     const selected = staffs.find((staff) => staff.id === staffId);
     const pending = commissions.filter((commission) => commission.status === 'pending');
@@ -1810,15 +1826,30 @@ function CommissionPayoutModal({
     const selectedTotal = commissions
         .filter((commission) => payoutCommissionIds.includes(commission.id))
         .reduce((total, commission) => total + (Number(commission.commission_amount) || 0), 0);
+    const selectableIds = [...new Set([...pending, ...payable].map((commission) => commission.id))];
+    const selectedCount = payoutCommissionIds.length;
 
     useEffect(() => {
         setSelectedIds([]);
-    }, [staffId, commissions]);
+        if (step === 'detail' && !selected) {
+            setStep('staff');
+        }
+    }, [commissions, selected, step, staffId]);
 
     function selectStaff(id: number) {
         setStaffId(id);
+        setStep('detail');
+        setView('commissions');
+        setSelectedIds([]);
         const staff = staffs.find((candidate) => candidate.id === id);
         if (staff) onStaffChange(staff);
+    }
+
+    function backToStaff() {
+        setStep('staff');
+        setStaffId(undefined);
+        setView('commissions');
+        setSelectedIds([]);
     }
 
     function toggleCommission(id: number) {
@@ -1838,54 +1869,82 @@ function CommissionPayoutModal({
         {
             keys: 'F8',
             onTrigger: () =>
+                step === 'detail' &&
+                view === 'commissions' &&
                 selected &&
-                payoutCommissionIds.length > 0 &&
+                selectedCount > 0 &&
                 selectedTotal > 0 &&
                 onConfirm(selected, payoutCommissionIds),
         },
-        ...staffs.slice(0, 9).map((staff, index) => ({
-            keys: `Alt+${index + 1}`,
-            onTrigger: () => selectStaff(staff.id),
-        })),
+        ...(step === 'staff'
+            ? staffs.slice(0, 9).map((staff, index) => ({
+                  keys: `Alt+${index + 1}`,
+                  onTrigger: () => selectStaff(staff.id),
+              }))
+            : []),
     ]);
 
     return (
         <Modal
-            title="Commission payout"
-            // description="Select commission records to approve or include in a payout, then reprint completed payouts when needed."
+            title={
+                step === 'detail' && selected ? (
+                    <div className="flex items-center gap-3">
+                        <button
+                            aria-label="Back to staff"
+                            className={`rounded-lg px-2 py-1 text-sm font-bold text-[#38734e] hover:bg-[#e8f0e6] ${focusRing}`}
+                            onClick={backToStaff}
+                            type="button"
+                        >
+                            ← Staffs
+                        </button>
+                        <span>Commission payout · {selected.name}</span>
+                    </div>
+                ) : (
+                    'Commission payout'
+                )
+            }
             onClose={onClose}
+            onEscape={step === 'detail' ? backToStaff : onClose}
             footer={
-                <>
+                step === 'staff' ? (
                     <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
                         Cancel
                     </button>
-                    <button
-                        disabled={selectedPendingIds.length === 0 || approvalProcessing || payoutProcessing}
-                        onClick={() => selected && onApprove(selected, selectedPendingIds)}
-                        type="button"
-                        className={secondaryButton}
-                    >
-                        {approvalProcessing ? 'Approving…' : `Approve selected (${selectedPendingIds.length})`}
-                    </button>
-                    <button
-                        aria-keyshortcuts={ariaKeyShortcuts('F8')}
-                        className={primaryButton}
-                        disabled={
-                            payoutCommissionIds.length === 0 ||
-                            selectedTotal <= 0 ||
-                            approvalProcessing ||
-                            payoutProcessing
-                        }
-                        onClick={() => selected && onConfirm(selected, payoutCommissionIds)}
-                        type="button"
-                    >
-                        <KeyLabel hotkey="F8" tone="onDark">
-                            {payoutProcessing
-                                ? 'Generating payout…'
-                                : `Generate and pay (${payoutCommissionIds.length})`}
-                        </KeyLabel>
-                    </button>
-                </>
+                ) : view === 'payouts' ? (
+                    <>
+                        <button className={secondaryButton} onClick={backToStaff} type="button">
+                            ← Staffs
+                        </button>
+                        <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+                            Cancel
+                        </button>
+                    </>
+                ) : (
+                    <>
+                        <button aria-keyshortcuts="Escape" className={secondaryButton} onClick={onClose} type="button">
+                            Cancel
+                        </button>
+                        <button
+                            disabled={selectedPendingIds.length === 0 || approvalProcessing || payoutProcessing}
+                            onClick={() => selected && onApprove(selected, selectedPendingIds)}
+                            type="button"
+                            className={secondaryButton}
+                        >
+                            {approvalProcessing ? 'Approving…' : `Approve selected (${selectedPendingIds.length})`}
+                        </button>
+                        <button
+                            aria-keyshortcuts={ariaKeyShortcuts('F8')}
+                            className={primaryButton}
+                            disabled={selectedCount === 0 || selectedTotal <= 0 || approvalProcessing || payoutProcessing}
+                            onClick={() => selected && onConfirm(selected, payoutCommissionIds)}
+                            type="button"
+                        >
+                            <KeyLabel hotkey="F8" tone="onDark">
+                                {payoutProcessing ? 'Generating payout…' : `Generate and pay (${selectedCount})`}
+                            </KeyLabel>
+                        </button>
+                    </>
+                )
             }
         >
             <div className="space-y-3">
@@ -1894,72 +1953,92 @@ function CommissionPayoutModal({
                         {error}
                     </p>
                 )}
-                {staffLoading ? (
+                <p className="text-xs font-semibold text-[#849188]">
+                    {step === 'detail' && selected ? `Staffs › ${selected.name}` : 'Staffs'}
+                </p>
+                {step === 'staff' && staffLoading ? (
                     <div className="h-14 animate-pulse rounded-xl bg-[#edf1ed]" />
-                ) : staffError ? (
+                ) : step === 'staff' && staffError ? (
                     <p className="rounded-xl bg-[#fdeceb] px-4 py-3 text-sm font-medium text-[#8f2a1f]" role="alert">
                         {staffError}
                     </p>
-                ) : staffs.length === 0 ? (
+                ) : step === 'staff' && staffs.length === 0 ? (
                     <p className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">
                         No staff members available.
                     </p>
-                ) : (
+                ) : step === 'staff' ? (
                     <div className="max-h-72 space-y-2 overflow-y-auto" role="listbox" aria-label="Staff member">
                         {staffs.map((staff, index) => {
-                            const isSelected = staff.id === staffId;
+                            const summary = summaries[staff.id];
+                            const muted = summary && summary.pendingCount === 0 && summary.payoutCount === 0;
                             return (
                                 <button
                                     key={staff.id}
                                     aria-keyshortcuts={index < 9 ? ariaKeyShortcuts(`Alt+${index + 1}`) : undefined}
-                                    aria-selected={isSelected}
-                                    className={`flex min-h-14 w-full items-center gap-3 rounded-xl border-2 px-4 text-left transition ${focusRing} ${
-                                        isSelected
-                                            ? 'border-[#38734e] bg-[#e8f0e6]'
-                                            : 'border-[#e1e7e1] bg-[#fbfcfb] hover:border-[#9dbb9e] hover:bg-[#f3f8f2]'
+                                    className={`flex min-h-14 w-full items-center gap-3 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-4 text-left transition hover:border-[#9dbb9e] hover:bg-[#f3f8f2] ${focusRing} ${
+                                        muted ? 'opacity-55' : ''
                                     }`}
                                     onClick={() => selectStaff(staff.id)}
                                     role="option"
                                     type="button"
                                 >
                                     {index < 9 && <KeyTag value={`Alt+${index + 1}`} />}
-                                    <span className="min-w-0 flex-1 truncate font-semibold text-[#29382f]">
-                                        {staff.name}
+                                    <span className="min-w-0 flex-1">
+                                        <span className="block truncate font-semibold text-[#29382f]">{staff.name}</span>
+                                        <span className="block text-xs text-[#849188]">
+                                            {summary
+                                                ? `${summary.pendingCount} pending · ${formatPrice(summary.pendingTotal)}`
+                                                : 'Loading summary…'}
+                                        </span>
                                     </span>
-                                    {isSelected && <span className="font-black text-[#38734e]">✓</span>}
                                 </button>
                             );
                         })}
                     </div>
-                )}
-                {selected && (
+                ) : null}
+                {step === 'detail' && selected && (
+                    <>
+                        <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f0f3f0] p-1" role="tablist">
+                            {(['commissions', 'payouts'] as const).map((tab) => (
+                                <button
+                                    key={tab}
+                                    aria-selected={view === tab}
+                                    className={`rounded-lg px-3 py-2 text-sm font-bold capitalize ${focusRing} ${
+                                        view === tab ? 'bg-white text-[#173b32] shadow-sm' : 'text-[#728078]'
+                                    }`}
+                                    onClick={() => setView(tab)}
+                                    role="tab"
+                                    type="button"
+                                >
+                                    {tab}
+                                </button>
+                            ))}
+                        </div>
+                        {view === 'commissions' && (
                     <section className="space-y-3 border-t border-[#edf0ed] pt-4" aria-label="Commission records">
                         <div className="flex items-center justify-between gap-3">
                             <div>
                                 <h3 className="text-sm font-semibold text-[#35483d]">{selected.name} commissions</h3>
                                 <p className="text-xs text-[#849188]">
-                                    {selectedPendingIds.length} pending · {selectedPayableIds.length} selected for
-                                    payout · {formatPrice(selectedTotal)}
+                                    {pending.length} pending · {selectedPayableIds.length} selected for payout ·{' '}
+                                    {formatPrice(selectedTotal)}
                                 </p>
                             </div>
-                            <button
-                                className="text-xs font-bold text-[#38734e] hover:text-[#245e3d]"
-                                onClick={() =>
-                                    toggleAll([
-                                        ...pending.map((commission) => commission.id),
-                                        ...payable.map((commission) => commission.id),
-                                    ])
-                                }
-                                type="button"
-                            >
-                                Select all
-                            </button>
+                            {pending.length > 0 && (
+                                <button
+                                    className="text-xs font-bold text-[#38734e] hover:text-[#245e3d]"
+                                    onClick={() => toggleAll(selectableIds)}
+                                    type="button"
+                                >
+                                    Select all ({pending.length})
+                                </button>
+                            )}
                         </div>
                         {commissionLoading ? (
                             <div className="h-28 animate-pulse rounded-xl bg-[#edf1ed]" />
-                        ) : commissions.length === 0 ? (
+                        ) : pending.length === 0 && payable.length === 0 ? (
                             <p className="rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">
-                                No commission records are available for this staff member.
+                                No pending commissions
                             </p>
                         ) : (
                             <ul className="max-h-64 space-y-2 overflow-y-auto">
@@ -2002,9 +2081,10 @@ function CommissionPayoutModal({
                             </ul>
                         )}
                     </section>
-                )}
-                <section className="border-t border-[#edf0ed] pt-4" aria-label="Recent commission payouts">
-                    <h3 className="text-sm font-semibold text-[#35483d]">Commission payouts</h3>
+                        )}
+                        {view === 'payouts' && (
+                            <section className="space-y-3 border-t border-[#edf0ed] pt-4" aria-label="Commission payouts">
+                                <h3 className="text-sm font-semibold text-[#35483d]">Payouts</h3>
                     {payouts.length === 0 ? (
                         <p className="mt-2 rounded-xl bg-[#f7f9f7] px-4 py-3 text-sm text-[#849188]">
                             No payouts to reprint.
@@ -2012,14 +2092,12 @@ function CommissionPayoutModal({
                     ) : (
                         <ul className="mt-2 space-y-2">
                             {payouts.map((payout) => {
-                                const payoutStaff = staffs.find((staff) => staff.id === payout.staff_id);
                                 return (
                                     <li
                                         key={payout.id}
                                         className="flex items-center justify-between gap-3 rounded-xl bg-[#f7f9f7] px-3 py-2"
                                     >
                                         <span className="min-w-0 truncate text-sm font-medium text-[#40564a]">
-                                            {payoutStaff?.name ?? `Staff #${payout.staff_id ?? '—'}`} ·{' '}
                                             {formatPrice(Number(payout.total_commission_amount) || 0)}
                                             <span className="block text-xs font-normal text-[#849188]">
                                                 {payout.payout_reference ?? `Payout #${payout.id}`} ·{' '}
@@ -2038,7 +2116,10 @@ function CommissionPayoutModal({
                             })}
                         </ul>
                     )}
-                </section>
+                            </section>
+                        )}
+                    </>
+                )}
             </div>
         </Modal>
     );
@@ -2514,6 +2595,7 @@ export default function PointOfSale(settings: PrintSettings) {
     const [commissionLoading, setCommissionLoading] = useState(false);
     const [staffCommissions, setStaffCommissions] = useState<StaffCommission[]>([]);
     const [recentPayouts, setRecentPayouts] = useState<CommissionPayout[]>([]);
+    const [commissionSummaries, setCommissionSummaries] = useState<Record<number, CommissionStaffSummary>>({});
     const [pendingItem, setPendingItem] = useState<CatalogItem>();
     const [selectedItemIndex, setSelectedItemIndex] = useState(0);
     const [catalogPage, setCatalogPage] = useState(0);
@@ -3181,14 +3263,54 @@ export default function PointOfSale(settings: PrintSettings) {
         }
     }
 
+    async function loadCommissionPayouts(staffId: number) {
+        const params = new URLSearchParams({
+            staff_id: String(staffId),
+            per_page: '100',
+            page: '1',
+        });
+        const first = await api.get<PaginatedResponse<CommissionPayout>>(`/commission-payouts?${params.toString()}`);
+        const pages = await Promise.all(
+            Array.from({ length: Math.max(0, first.last_page - 1) }, (_, index) =>
+                api.get<PaginatedResponse<CommissionPayout>>(
+                    `/commission-payouts?${new URLSearchParams({
+                        ...Object.fromEntries(params),
+                        page: String(index + 2),
+                    }).toString()}`,
+                ),
+            ),
+        );
+        return [first, ...pages].flatMap((page) => page.data);
+    }
+
     async function loadStaffCommissions(staff: Staff) {
         setCommissionLoading(true);
         setPayoutError(undefined);
+        setStaffCommissions([]);
+        setRecentPayouts([]);
 
         try {
-            setStaffCommissions(await loadCommissions(staff.id));
+            const [staffRecords, staffPayouts] = await Promise.all([
+                loadCommissions(staff.id),
+                loadCommissionPayouts(staff.id),
+            ]);
+            setStaffCommissions(staffRecords);
+            setRecentPayouts(staffPayouts);
+            const pending = staffRecords.filter((commission) => commission.status === 'pending');
+            setCommissionSummaries((current) => ({
+                ...current,
+                [staff.id]: {
+                    pendingCount: pending.length,
+                    pendingTotal: pending.reduce(
+                        (total, commission) => total + (Number(commission.commission_amount) || 0),
+                        0,
+                    ),
+                    payoutCount: staffPayouts.length,
+                },
+            }));
         } catch (error) {
             setStaffCommissions([]);
+            setRecentPayouts([]);
             setPayoutError(error instanceof ApiError ? error.message : 'Unable to load commission records.');
         } finally {
             setCommissionLoading(false);
@@ -3206,12 +3328,10 @@ export default function PointOfSale(settings: PrintSettings) {
             }
 
             setApprovalProcessing(true);
-            const approved = await api.post<StaffCommission[]>('/commissions/approve', {
+            await api.post<StaffCommission[]>('/commissions/approve', {
                 commission_ids: commissionIds,
             });
-            setStaffCommissions((current) =>
-                current.map((commission) => approved.find((item) => item.id === commission.id) ?? commission),
-            );
+            await loadStaffCommissions(staff);
 
             showToast('success', 'Commissions approved', `${commissionIds.length} commission(s) are ready for payout.`);
         } catch (error) {
@@ -3240,7 +3360,7 @@ export default function PointOfSale(settings: PrintSettings) {
 
             setRecentPayouts((current) => [payout, ...current.filter((item) => item.id !== payout.id)].slice(0, 10));
             printHtml(buildCommissionPayoutReport(payout, staff, payoutCommissions, settings));
-            setModal(null);
+            await loadStaffCommissions(staff);
             showToast(
                 'success',
                 'Commission payout generated',
@@ -3256,14 +3376,32 @@ export default function PointOfSale(settings: PrintSettings) {
     async function openCommissionPayout() {
         setPayoutError(undefined);
         setStaffCommissions([]);
+        setRecentPayouts([]);
+        setCommissionSummaries({});
         setModal('commission-payout');
         try {
-            const response = await api.get<PaginatedResponse<CommissionPayout>>(
-                '/commission-payouts?per_page=100&page=1',
+            const summaries = await Promise.all(
+                staffs.map(async (staff) => {
+                    const [pending, staffPayouts] = await Promise.all([
+                        loadCommissions(staff.id, 'pending'),
+                        loadCommissionPayouts(staff.id),
+                    ]);
+                    return [
+                        staff.id,
+                        {
+                            pendingCount: pending.length,
+                            pendingTotal: pending.reduce(
+                                (total, commission) => total + (Number(commission.commission_amount) || 0),
+                                0,
+                            ),
+                            payoutCount: staffPayouts.length,
+                        },
+                    ] as const;
+                }),
             );
-            setRecentPayouts(response.data);
+            setCommissionSummaries(Object.fromEntries(summaries));
         } catch (error) {
-            setPayoutError(error instanceof ApiError ? error.message : 'Unable to load recent commission payouts.');
+            setPayoutError(error instanceof ApiError ? error.message : 'Unable to load commission summaries.');
         }
     }
 
@@ -3893,6 +4031,7 @@ export default function PointOfSale(settings: PrintSettings) {
                     staffs={staffs}
                     commissions={staffCommissions}
                     payouts={recentPayouts}
+                    summaries={commissionSummaries}
                     staffLoading={staffLoading}
                     staffError={staffError}
                     commissionLoading={commissionLoading}
