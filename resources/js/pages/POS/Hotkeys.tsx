@@ -1,4 +1,4 @@
-import {type ReactNode, type RefObject, useEffect, useRef} from "react";
+import {createContext, type ReactNode, type RefObject, useContext, useEffect, useRef} from "react";
 
 /* -------------------------------------------------------------------------- */
 /* Key normalisation                                                          */
@@ -91,6 +91,25 @@ function isTyping(target: EventTarget | null) {
   return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
 
+type HotkeyScopeRef = RefObject<HTMLElement | null>;
+
+const hotkeyScopeContext = createContext<HotkeyScopeRef | null>(null);
+
+export function HotkeyScopeProvider({
+  scopeRef,
+  children,
+}: {
+  scopeRef: HotkeyScopeRef;
+  children: ReactNode;
+}) {
+  return <hotkeyScopeContext.Provider value={scopeRef}>{children}</hotkeyScopeContext.Provider>;
+}
+
+function openModal() {
+  const modals = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
+  return modals.item(modals.length - 1);
+}
+
 /* -------------------------------------------------------------------------- */
 /* useHotkeys                                                                 */
 
@@ -118,12 +137,21 @@ export interface Hotkey {
 export function useHotkeys(hotkeys: Hotkey[], enabled = true) {
   const latest = useRef(hotkeys);
   latest.current = hotkeys;
+  const scopeRef = useContext(hotkeyScopeContext);
 
   useEffect(() => {
     if (!enabled) return;
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.isComposing) return;
+
+      const modal = openModal();
+      if (scopeRef?.current) {
+        if (!(event.target instanceof Node) || !scopeRef.current.contains(event.target)) return;
+      } else if (modal) {
+        return;
+      }
+
       const combo = comboFromEvent(event);
       if (!combo) return;
 
@@ -157,7 +185,7 @@ export function useHotkeys(hotkeys: Hotkey[], enabled = true) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled]);
+  }, [enabled, scopeRef]);
 }
 
 /* -------------------------------------------------------------------------- */

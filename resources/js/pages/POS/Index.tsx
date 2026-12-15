@@ -3,7 +3,14 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef
 
 import { api, ApiError } from '../../api/client';
 import type { PaginatedResponse } from '../../types/api';
-import { ariaKeyShortcuts, KeyLabel, KeyTag, type KeyTone, useHotkeys } from './Hotkeys';
+import {
+    ariaKeyShortcuts,
+    HotkeyScopeProvider,
+    KeyLabel,
+    KeyTag,
+    type KeyTone,
+    useHotkeys,
+} from './Hotkeys';
 
 type ItemKind = 'product' | 'service' | 'package';
 type Category = 'All items' | 'Products' | 'Services' | 'Packages';
@@ -828,6 +835,7 @@ function Modal({
     size?: 'md' | 'lg';
 }) {
     const [shown, setShown] = useState(false);
+    const panelRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         const frame = requestAnimationFrame(() => setShown(true));
@@ -848,6 +856,7 @@ function Modal({
     }, [onClose]);
 
     return (
+        <HotkeyScopeProvider scopeRef={panelRef}>
         <div className="fixed inset-0 z-50 grid place-items-center p-3 sm:p-6">
             <div
                 aria-hidden="true"
@@ -857,6 +866,7 @@ function Modal({
                 onClick={onClose}
             />
             <div
+                ref={panelRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label={title}
@@ -885,6 +895,7 @@ function Modal({
                 </div>
             </div>
         </div>
+        </HotkeyScopeProvider>
     );
 }
 

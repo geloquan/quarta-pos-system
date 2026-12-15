@@ -1,4 +1,5 @@
 import {type ReactNode, useEffect, useId, useRef} from "react";
+import {HotkeyScopeProvider} from "../pages/POS/Hotkeys";
 
 interface ResponsiveDialogProps {
   open: boolean;
@@ -64,30 +65,32 @@ export default function ResponsiveDialog({open, onClose, title, children, size =
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-6">
-      <div className="absolute inset-0 bg-[#172a24]/40" onClick={onClose} aria-hidden="true"/>
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className={`relative flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl md:max-h-[80vh] md:rounded-2xl ${SIZES[size]}`}
-      >
-        <div className="flex items-center justify-between border-b border-[#edf1ed] px-6 py-4">
-          <h2 id={titleId} className="font-semibold text-[#263a30]">
-            {title}
-          </h2>
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            className="rounded-lg px-3 py-2 text-sm font-medium text-[#63736a] hover:bg-[#f1f5ef] focus-visible:outline-2 focus-visible:outline-[#6c8b73]"
-          >
-            Close
-          </button>
+    <HotkeyScopeProvider scopeRef={panelRef}>
+      <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-6">
+        <div className="absolute inset-0 bg-[#172a24]/40" onClick={onClose} aria-hidden="true"/>
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          className={`relative flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl md:max-h-[80vh] md:rounded-2xl ${SIZES[size]}`}
+        >
+          <div className="flex items-center justify-between border-b border-[#edf1ed] px-6 py-4">
+            <h2 id={titleId} className="font-semibold text-[#263a30]">
+              {title}
+            </h2>
+            <button
+              ref={closeRef}
+              type="button"
+              onClick={onClose}
+              className="rounded-lg px-3 py-2 text-sm font-medium text-[#63736a] hover:bg-[#f1f5ef] focus-visible:outline-2 focus-visible:outline-[#6c8b73]"
+            >
+              Close
+            </button>
+          </div>
+          <div className="overflow-y-auto px-6 pb-[env(safe-area-inset-bottom)]">{children}</div>
         </div>
-        <div className="overflow-y-auto px-6 pb-[env(safe-area-inset-bottom)]">{children}</div>
       </div>
-    </div>
+    </HotkeyScopeProvider>
   );
 }
