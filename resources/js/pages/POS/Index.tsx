@@ -245,7 +245,7 @@ const MIN_PAGE_SIZE = 3;
 
 /** Basket rows: fixed height so the number that fit can be measured. */
 const CART_ROW_HEIGHT = 64; // px, matches h-16
-const CART_ROW_GAP = 6; // px, matches space-y-1.5
+const CART_ROW_GAP = 0; // px, rows are separated by a dashed rule (border-b), not a gap
 const MAX_PAGE_SIZE = 10; // hotkeys 1–9 and 0
 
 /** Height of one row of action tiles. */
@@ -282,15 +282,7 @@ function IdPill({ id }: { id: number | string }) {
     );
 }
 
-function StaffPill({ staff }: { staff?: string }) {
-    return staff ? (
-        <span className="inline-flex h-5 min-w-0 items-center rounded-full bg-[#fff1cc] px-2 text-[11px] font-bold leading-none text-[#6b4a00]">
-            <span className="truncate">{staff}</span>
-        </span>
-    ) : (
-        <Pill className="border border-dashed border-[#c9cfca] text-[#8a968e]">Unassigned</Pill>
-    );
-}
+
 
 function priceOf(item: CatalogItem) {
     const price = typeof item.price === 'number' ? item.price : Number(item.price);
@@ -3856,28 +3848,36 @@ export default function PointOfSale(settings: PrintSettings) {
 
                         {cart.length ? (
                             <>
-                                <ul ref={cartListRef} className="mt-3 min-h-0 flex-1 space-y-1.5 overflow-hidden">
+                                <ul
+    ref={cartListRef}
+    className="mt-3 min-h-0 flex-1 overflow-hidden rounded-lg border border-[#e6e2d3] bg-[#fffef9] px-3 font-mono shadow-inner"
+>
                                     {pagedCart.map((line, index) => {
                                         const cartIndex = cartPage * cartPageSize + index;
                                         const digit = index < 9 ? String(index + 1) : index === 9 ? '0' : undefined;
                                         return (
                                             <li
                                                 key={`${line.kind}-${line.id}-${cartIndex}`}
-                                                className="flex h-16 items-center gap-2 rounded-xl border-2 border-[#e1e7e1] bg-[#fbfcfb] px-3"
+                                                className="flex h-16 items-center gap-2 border-b border-dashed border-[#c9c4b0] last:border-b-0"
                                             >
                                                 {digit && <ChordTag digit={digit} />}
                                                 <div className="min-w-0 flex-1">
-                                                    <p className="truncate text-sm font-semibold leading-5 text-[#29382f]">
+                                                    <p className="truncate text-sm font-bold uppercase leading-5 tracking-tight text-[#1f2420]">
                                                         {line.name}
                                                     </p>
-                                                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
-                                                        <KindPill kind={line.kind} />
-                                                        <IdPill id={line.id} />
-                                                        <StaffPill staff={line.staff} />
-                                                    </div>
+                                                    <p className="mt-0.5 truncate text-xs uppercase tabular-nums text-[#6b6f66]">
+                                                        {line.quantity} × {formatPrice(priceOf(line))}
+                                                        {' · '}
+                                                        {line.kind} #{line.id}
+                                                        {line.staff
+                                                            ? ` · ${line.staff}`
+                                                            : line.kind === 'service'
+                                                              ? ' · unassigned'
+                                                              : ''}
+                                                    </p>
                                                 </div>
-                                                <p className="shrink-0 text-sm font-bold tabular-nums text-[#35483d]">
-                                                    {formatPrice(priceOf(line))}
+                                                <p className="shrink-0 text-sm font-bold tabular-nums text-[#1f2420]">
+                                                    {formatPrice(priceOf(line) * line.quantity)}
                                                 </p>
                                                 <button
                                                     aria-keyshortcuts={digit ? `Delete+${digit}` : undefined}
@@ -3936,12 +3936,12 @@ export default function PointOfSale(settings: PrintSettings) {
                             </div>
                         )}
 
-                        <div className="mt-4 rounded-2xl bg-[#e8f0e6] p-5 sm:p-6">
+                        <div className="mt-4 rounded-2xl border border-dashed border-[#c9c4b0] bg-[#fffef9] p-5 font-mono sm:p-6">
                             <div className="flex items-center justify-between text-sm font-medium text-[#58705c]">
                                 <span>Subtotal</span>
                                 <span className="tabular-nums">{formatPrice(total)}</span>
                             </div>
-                            <div className="mt-3 flex items-end justify-between border-t border-[#cfddce] pt-4">
+                            <div className="mt-3 flex items-end justify-between border-t-2 border-double border-[#9a957f] pt-4">
                                 <span className="text-sm font-bold text-[#36513b]">Total due</span>
                                 <span className="text-3xl font-bold tracking-tight tabular-nums text-[#244b34]">
                                     {formatPrice(total)}
