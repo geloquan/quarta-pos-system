@@ -253,6 +253,16 @@ const ACTION_ROW_HEIGHT = '4.75rem';
 
 const focusRing = 'focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-[#8bab69]';
 
+/**
+ * Glass recipes. Chrome only: never put dense, scannable content directly on translucency.
+ * Resting surfaces skip backdrop-filter (the page behind them is a static gradient, so blur is a no-op).
+ * `glass` / `glass-dark` are hooks for the solid fallbacks in app.css.
+ */
+const glassPanel =
+    'glass border border-white/70 bg-white/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),inset_0_0_0_1px_rgba(255,255,255,0.35),0_12px_40px_-16px_rgba(23,59,50,0.35)]';
+const glassDark =
+    'glass-dark border border-white/15 bg-[#10241b]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_12px_40px_-16px_rgba(0,0,0,0.6)]';
+
 const kindPillStyles: Record<ItemKind, string> = {
     product: 'bg-[#e3eefb] text-[#1d4a7a]',
     service: 'bg-[#e1f3dc] text-[#2a5a27]',
@@ -769,9 +779,9 @@ function printHtml(html: string) {
 /* -------------------------------------------------------------------------- */
 
 const toastStyles: Record<ToastTone, { panel: string; badge: string; icon: string }> = {
-    success: { panel: 'bg-[#173b32] text-white', badge: 'bg-[#d6f36a] text-[#173b32]', icon: '✓' },
-    error: { panel: 'bg-[#8f2a1f] text-white', badge: 'bg-white text-[#8f2a1f]', icon: '!' },
-    info: { panel: 'bg-[#29332e] text-white', badge: 'bg-[#e8f0e5] text-[#29332e]', icon: 'i' },
+    success: { panel: 'bg-[#173b32]/95 backdrop-blur-xl text-white', badge: 'bg-[#d6f36a] text-[#173b32]', icon: '✓' },
+    error: { panel: 'bg-[#8f2a1f]/95 backdrop-blur-xl text-white', badge: 'bg-white text-[#8f2a1f]', icon: '!' },
+    info: { panel: 'bg-[#29332e]/95 backdrop-blur-xl text-white', badge: 'bg-[#e8f0e5] text-[#29332e]', icon: 'i' },
 };
 
 function ToastPanel({ toast, onClose }: { toast?: ToastState; onClose: () => void }) {
@@ -864,7 +874,7 @@ function Modal({
         <div className="fixed inset-0 z-50 grid place-items-center p-3 sm:p-6">
             <div
                 aria-hidden="true"
-                className={`absolute inset-0 bg-[#0c1812]/55 backdrop-blur-2xl backdrop-saturate-50 transition-opacity duration-300 motion-reduce:transition-none ${
+                className={`absolute inset-0 glass-scrim bg-[#0c1812]/60 backdrop-blur-lg transition-opacity duration-300 motion-reduce:transition-none ${
                     shown ? 'opacity-100' : 'opacity-0'
                 }`}
                 onClick={onClose}
@@ -874,7 +884,7 @@ function Modal({
                 role="dialog"
                 aria-modal="true"
                 aria-label={typeof title === 'string' ? title : 'Dialog'}
-                className={`relative flex max-h-[92vh] w-full ${size === 'lg' ? 'max-w-4xl' : 'max-w-lg'} flex-col overflow-hidden rounded-3xl border border-white/40 bg-white shadow-[0_30px_90px_-20px_rgba(8,24,16,0.7)] transition-all duration-300 ease-out motion-reduce:transition-none ${
+                className={`relative flex max-h-[92vh] w-full ${size === 'lg' ? 'max-w-4xl' : 'max-w-lg'} flex-col overflow-hidden glass rounded-3xl border border-white/70 bg-white/90 backdrop-blur-xl backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_30px_90px_-20px_rgba(8,24,16,0.7)] transition-all duration-300 ease-out motion-reduce:transition-none ${
                     shown ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-4 scale-95 opacity-0'
                 }`}
             >
@@ -894,7 +904,7 @@ function Modal({
                     </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
-                <div className="flex flex-col-reverse gap-3 border-t border-[#edf0ed] bg-[#f7f9f7] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+                <div className="flex flex-col-reverse gap-3 border-t border-white/60 bg-[#f7f9f7]/70 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
                     {footer}
                 </div>
             </div>
@@ -3531,8 +3541,8 @@ export default function PointOfSale(settings: PrintSettings) {
         <>
             <Head title="Point of sale" />
             <ToastPanel toast={toast} onClose={dismissToast} />
-            <div className="min-h-screen bg-[#eceeeb] text-[#202923]">
-                <header className="flex h-[72px] items-center justify-between border-b border-[#daddd8] bg-white px-4 sm:px-7">
+            <div className="min-h-screen bg-[#e6ebe6] bg-[radial-gradient(60rem_40rem_at_8%_-10%,rgba(214,243,106,0.45),transparent_60%),radial-gradient(50rem_36rem_at_100%_0%,rgba(63,128,98,0.35),transparent_55%),radial-gradient(48rem_40rem_at_60%_110%,rgba(120,170,200,0.35),transparent_60%)] text-[#202923]">
+                <header className="glass flex h-[72px] items-center justify-between border-b border-white/70 bg-white/70 px-4 shadow-[inset_0_-1px_0_rgba(23,59,50,0.06)] sm:px-7">
                     <div className="flex items-center gap-4">
                         <Link
                             href="/bo"
@@ -3580,7 +3590,7 @@ export default function PointOfSale(settings: PrintSettings) {
 
                 <main className="mx-auto grid min-h-[calc(100vh-72px)] max-w-[1800px] gap-3 p-3 sm:p-4 xl:h-[calc(100dvh-72px)] xl:min-h-0 xl:grid-cols-[minmax(0,1.9fr)_minmax(360px,0.8fr)] xl:grid-rows-[minmax(0,1fr)] xl:gap-4 xl:p-4">
                     <section className="flex min-h-[650px] flex-col gap-3 xl:min-h-0" aria-label="Catalog">
-                        <div className="flex min-h-[420px] flex-1 flex-col rounded-2xl border border-[#dce1dc] bg-white p-3 shadow-sm sm:p-4 xl:min-h-0">
+                        <div className={`${glassPanel} flex min-h-[420px] flex-1 flex-col rounded-3xl p-3 sm:p-4 xl:min-h-0`}>
                             <label className="relative block">
                                 <span className="sr-only">Search products and services</span>
                                 <span
@@ -3785,7 +3795,7 @@ export default function PointOfSale(settings: PrintSettings) {
 
                         <section
                             aria-label="Actions"
-                            className="rounded-2xl border border-black/40 bg-[#1b241f] p-3 sm:p-4"
+                            className={`${glassDark} rounded-3xl p-3 sm:p-4`}
                         >
                             <div className="flex flex-wrap items-center justify-between gap-3">
                                 <div>
@@ -3801,7 +3811,7 @@ export default function PointOfSale(settings: PrintSettings) {
                     </section>
 
                     <aside
-                        className="flex min-h-[420px] flex-col rounded-2xl border border-[#dce1dc] bg-white p-4 shadow-sm sm:p-5"
+                        className={`${glassPanel} flex min-h-[420px] flex-col rounded-3xl p-4 sm:p-5`}
                         aria-label="Current sale"
                     >
                         <div className="flex items-center justify-between border-b border-[#edf0ed] pb-4">

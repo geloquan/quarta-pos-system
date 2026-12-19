@@ -16,3 +16,16 @@
 *:focus-visible {
   outline: none !important;
 }
+
+/* Solid surfaces when translucency would hurt: user setting, high contrast, or no backdrop-filter. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .glass { background-color: #fff !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  .glass-dark { background-color: #10241b !important; }
+  .glass-scrim { background-color: rgb(12 24 18 / 0.85) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass { background-color: #fff !important; }
+  .glass-dark { background-color: #10241b !important; }
+  .glass-scrim { background-color: rgb(12 24 18 / 0.85) !important; }
+}
