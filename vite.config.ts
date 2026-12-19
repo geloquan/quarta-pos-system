@@ -29,10 +29,7 @@ export default defineConfig({
         wgslVitePlugin(),
     ]),
     server: {
-        host: '0.0.0.0',
-        origin: 'http://192.168.1.6:5173',
-        cors: true,
-        hmr: { host: '192.168.1.6', clientPort: 5173 },
+        host: 'localhost',
         // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.
         watch: { ignored: ['**/storage/**', '**/target/**'] },
     },
