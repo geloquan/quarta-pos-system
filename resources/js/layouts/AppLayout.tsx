@@ -22,7 +22,7 @@ const navigation: NavigationItem[] = [
   {label: 'Invoices', href: '/bo?tab=invoices', roles: ['super-admin', 'admin', 'manager', 'staff']},
   {label: 'Customer Orders', href: '/bo?tab=orders', roles: ['super-admin', 'admin', 'manager', 'staff']},
   {label: 'Billables', href: '/bo/billables', roles: ['super-admin', 'admin']},
-  {label: 'Reports', roles: ['super-admin', 'admin', 'manager']},
+  // {label: 'Reports', roles: ['super-admin', 'admin', 'manager']},
   {label: 'Staff Manage', href: '/bo/staffs', roles: ['admin', 'super-admin']},
   {label: 'User Manage', href: '/bo/users', roles: ['admin', 'super-admin']},
 ];
@@ -35,7 +35,7 @@ export default function AppLayout({children, currentPath, user}: Props) {
 
   return (
     <div className="min-h-screen bg-[#f5f7f5] text-[#172a24] lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
-      <aside className="hidden border-r border-white/10 bg-[#123b32] text-white lg:flex lg:flex-col">
+      <aside className="sticky top-0 hidden h-screen max-h-screen overflow-hidden border-r border-white/10 bg-[#123b32] text-white lg:flex lg:flex-col">
         <Link href="/bo" className="flex items-center gap-3 px-7 py-7" aria-label="Quarta Back Office">
                     <span
                       className="grid size-10 place-items-center rounded-xl bg-[#d6f36a] text-lg font-black text-[#123b32]">
@@ -52,7 +52,8 @@ export default function AppLayout({children, currentPath, user}: Props) {
         <div className="px-5 pb-3 pt-5 text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">
           Workspace
         </div>
-        <nav className="flex flex-col gap-1 px-3" aria-label="Main navigation">
+        <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" aria-label="Main navigation">
+          <div className="flex flex-col gap-1">
           {visibleNavigation.map((item) => {
             const targetUrl = item.href ? new URL(item.href, 'http://localhost') : undefined;
             const active = targetUrl
@@ -90,9 +91,10 @@ export default function AppLayout({children, currentPath, user}: Props) {
               </button>
             );
           })}
+          </div>
         </nav>
 
-        <div className="mt-auto border-t border-white/10 p-5">
+        <div className="mt-auto shrink-0 border-t border-white/10 p-5">
           <div className="flex items-center gap-3">
                         <span
                           className="grid size-9 place-items-center rounded-full bg-white/10 text-xs font-bold text-[#d6f36a]">
